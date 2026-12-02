@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate body database
+        run: python3 tools/pipeline/validate_bodies.py
+
+      - name: Build and run unit tests
+        run: |
+          cmake -S . -B build-tests -DECLIPTIC_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-tests -j
+          ctest --test-dir build-tests --output-on-failure

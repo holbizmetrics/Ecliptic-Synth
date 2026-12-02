@@ -1,0 +1,229 @@
+{
+  "schema_version": 1,
+  "note": "Starter values are approximate (general knowledge). Verify each against NASA NSSDCA fact sheets / JPL SSD and fill 'sources' before release.",
+  "bodies": [
+    {
+      "id": "earth",
+      "name": "Earth",
+      "rotation_period_s": 86162.4,
+      "orbit_period_s": 31558118.4,
+      "parent_id": "sun",
+      "inclination_deg": 0.0,
+      "surface_pressure_bar": 1.013,
+      "medium": "air",
+      "atmosphere_mix": {
+        "n2": 0.78,
+        "o2": 0.21,
+        "ar": 0.01
+      },
+      "speed_of_sound_mps": 343,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "mars",
+      "name": "Mars",
+      "rotation_period_s": 88642.8,
+      "orbit_period_s": 59355072.0,
+      "parent_id": "sun",
+      "inclination_deg": 1.85,
+      "surface_pressure_bar": 0.006,
+      "medium": "air",
+      "atmosphere_mix": {
+        "co2": 0.95,
+        "n2": 0.03,
+        "ar": 0.02
+      },
+      "speed_of_sound_mps": 240,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "jupiter",
+      "name": "Jupiter",
+      "rotation_period_s": 35730.0,
+      "orbit_period_s": 374336251.2,
+      "parent_id": "sun",
+      "inclination_deg": 1.3,
+      "surface_pressure_bar": null,
+      "medium": "gas_giant",
+      "atmosphere_mix": {
+        "h2": 0.9,
+        "he": 0.1
+      },
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "saturn",
+      "name": "Saturn",
+      "rotation_period_s": 38361.6,
+      "orbit_period_s": 929592223.2,
+      "parent_id": "sun",
+      "inclination_deg": 2.49,
+      "surface_pressure_bar": null,
+      "medium": "gas_giant",
+      "atmosphere_mix": {
+        "h2": 0.96,
+        "he": 0.03
+      },
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "neptune",
+      "name": "Neptune",
+      "rotation_period_s": 57996.0,
+      "orbit_period_s": 5200692480.0,
+      "parent_id": "sun",
+      "inclination_deg": 1.77,
+      "surface_pressure_bar": null,
+      "medium": "gas_giant",
+      "atmosphere_mix": {
+        "h2": 0.8,
+        "he": 0.19,
+        "ch4": 0.01
+      },
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "titan",
+      "name": "Titan",
+      "rotation_period_s": 1377648.0,
+      "orbit_period_s": 1377648.0,
+      "parent_id": "saturn",
+      "inclination_deg": null,
+      "surface_pressure_bar": 1.47,
+      "medium": "air",
+      "atmosphere_mix": {
+        "n2": 0.95,
+        "ch4": 0.05
+      },
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "pluto",
+      "name": "Pluto",
+      "rotation_period_s": 551836.8,
+      "orbit_period_s": 7824391344.0,
+      "parent_id": "sun",
+      "inclination_deg": 17.16,
+      "surface_pressure_bar": 1e-05,
+      "medium": "thin_air",
+      "atmosphere_mix": {
+        "n2": 0.99,
+        "ch4": 0.005,
+        "co": 0.005
+      },
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "charon",
+      "name": "Charon",
+      "rotation_period_s": 551836.8,
+      "orbit_period_s": 551836.8,
+      "parent_id": "pluto",
+      "inclination_deg": null,
+      "surface_pressure_bar": 0.0,
+      "medium": "ground",
+      "atmosphere_mix": {},
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "haumea",
+      "name": "Haumea",
+      "rotation_period_s": 14094.0,
+      "orbit_period_s": 8956046880.0,
+      "parent_id": "sun",
+      "inclination_deg": 28.2,
+      "surface_pressure_bar": 0.0,
+      "medium": "ground",
+      "atmosphere_mix": {},
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "makemake",
+      "name": "Makemake",
+      "rotation_period_s": 82188.0,
+      "orbit_period_s": 9634535280.0,
+      "parent_id": "sun",
+      "inclination_deg": 29.0,
+      "surface_pressure_bar": 0.0,
+      "medium": "ground",
+      "atmosphere_mix": {},
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    },
+    {
+      "id": "eris",
+      "name": "Eris",
+      "rotation_period_s": 1364256.0,
+      "orbit_period_s": 17577583200.0,
+      "parent_id": "sun",
+      "inclination_deg": 44.0,
+      "surface_pressure_bar": 0.0,
+      "medium": "ground",
+      "atmosphere_mix": {},
+      "speed_of_sound_mps": null,
+      "light_curve_file": null,
+      "recordings": [],
+      "approximate": true,
+      "sources": []
+    }
+  ],
+  "resonances": [
+    {
+      "a": "pluto",
+      "b": "neptune",
+      "kind": "orbit",
+      "ratio": [
+        2,
+        3
+      ],
+      "note": "Pluto orbits twice for every three Neptune orbits"
+    },
+    {
+      "a": "pluto",
+      "b": "charon",
+      "kind": "spin_orbit",
+      "ratio": [
+        1,
+        1
+      ],
+      "note": "mutually tidally locked"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# Build output
+build/
+build-*/
+cmake-build-*/
+out/
+
+# IDEs
+.vs/
+.vscode/
+.idea/
+*.user
+
+# Raw and generated assets: fetched by the pipeline, never committed
+assets/raw/
+assets/generated/
+*.wav
+*.flac
+*.aiff
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db
