@@ -1,11 +1,36 @@
 #include "PluginProcessor.h"
 
 #include "Parameters.h"
-#include "PitchMath.h"
+#include "PluginEditor.h"
 
 #include <BinaryData.h>
 
 using namespace ecliptic;
+
+namespace
+{
+    juce::String formatPeriod (double seconds)
+    {
+        constexpr double day = 86400.0, year = 365.25 * day;
+
+        if (seconds >= 2.0 * year) return juce::String (seconds / year, 1) + " y";
+        if (seconds >= 2.0 * day)  return juce::String (seconds / day, 2) + " d";
+        return juce::String (seconds / 3600.0, 2) + " h";
+    }
+
+    // "3:2" for 1.5, or the decimal when no small ratio matches.
+    juce::String formatRatio (double r)
+    {
+        for (int den = 1; den <= 12; ++den)
+        {
+            const auto num = std::round (r * den);
+            if (num >= 1.0 && std::abs (num / den - r) < 1e-9)
+                return juce::String (static_cast<int> (num)) + ":" + juce::String (den);
+        }
+
+        return juce::String (r, 4);
+    }
+}
 
 EclipticAudioProcessor::EclipticAudioProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
@@ -26,6 +51,17 @@ BodyDatabase EclipticAudioProcessor::loadEmbeddedDatabase()
     return db;
 }
 
+const std::vector<EclipticAudioProcessor::Preset>& EclipticAudioProcessor::presets()
+{
+    static const std::vector<Preset> list {
+        { "Pluto : Neptune (raw ratio)",     "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio) },
+        { "Pluto : Neptune (3:2 lock)",      "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock) },
+        { "Pluto : Neptune (playable)",      "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::Playable) },
+        { "Haumea : Eris spin (playable)",   "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable) },
+    };
+    return list;
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout EclipticAudioProcessor::createParameterLayout()
 {
     using namespace juce;
@@ -35,62 +71,195 @@ juce::AudioProcessorValueTreeState::ParameterLayout EclipticAudioProcessor::crea
     if (bodyNames.isEmpty())
         bodyNames.add ("None");
 
-    const auto plutoIndex = jmax (0, bodyNames.indexOf ("Pluto"));
+    const auto pluto   = jmax (0, bodyNames.indexOf ("Pluto"));
+    const auto neptune = jmax (0, bodyNames.indexOf ("Neptune"));
 
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::bodyA, 1 }, "Body A", bodyNames, plutoIndex));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::periodSourceA, 1 }, "Period source A",
-                                                        StringArray { "Rotation", "Orbit" }, 0));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { param::autoOctave, 1 }, "Auto octave", true));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { param::octaveShiftA, 1 }, "Octave shift A", 0, 60, 27));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::quantize, 1 }, "Quantize",
-                                                        StringArray { "Off (raw ratio)", "Chromatic" }, 1));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::waveformA, 1 }, "Waveform A",
-                                                        StringArray { "Sine", "Saw" }, 0));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { param::inclination, 1 }, "Inclination detune", false));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::bodyA, 1 }, "Body A", bodyNames, pluto));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::bodyB, 1 }, "Body B", bodyNames, neptune));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::periodSource, 1 }, "Period source",
+                                                        StringArray { "Rotation", "Orbit" }, 1));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::pitchMode, 1 }, "Pitch mode",
+                                                        StringArray { "Playable", "Raw ratio", "Resonance lock" }, 1));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { param::keyTranspose, 1 }, "Key transpose (C4 = data pitch)", true));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { param::octaveOffset, 1 }, "Octave offset", -4, 4, 0));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { param::inclination, 1 }, "Inclination detune (design)", false));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::masterTune, 1 }, "Master tune (A4)",
                                                        NormalisableRange<float> (415.0f, 466.0f, 0.1f), 440.0f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::waveformA, 1 }, "Waveform A",
+                                                        StringArray { "Sine", "Saw" }, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::waveformB, 1 }, "Waveform B",
+                                                        StringArray { "Sine", "Saw" }, 0));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::levelA, 1 }, "Level A",
-                                                       NormalisableRange<float> (0.0f, 1.0f), 0.7f));
+                                                       NormalisableRange<float> (0.0f, 1.0f), 0.5f));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::levelB, 1 }, "Level B",
+                                                       NormalisableRange<float> (0.0f, 1.0f), 0.5f));
     return layout;
 }
 
-double EclipticAudioProcessor::computeVoiceAFrequency() const
+const Body* EclipticAudioProcessor::bodyFor (const char* paramId) const
 {
     const auto& bodies = database.bodies();
     if (bodies.empty())
-        return 220.0;
+        return nullptr;
 
-    const auto bodyIndex = juce::jlimit (0, static_cast<int> (bodies.size()) - 1,
-                                         static_cast<int> (state.getRawParameterValue (param::bodyA)->load()));
-    const auto& body = bodies[static_cast<size_t> (bodyIndex)];
+    const auto index = juce::jlimit (0, static_cast<int> (bodies.size()) - 1,
+                                     static_cast<int> (state.getRawParameterValue (paramId)->load()));
+    return &bodies[static_cast<size_t> (index)];
+}
 
-    const bool useOrbit = state.getRawParameterValue (param::periodSourceA)->load() >= 0.5f;
-    const auto f = pitch::frequencyFromPeriod (useOrbit ? body.orbitPeriodS : body.rotationPeriodS);
+std::optional<double> EclipticAudioProcessor::currentLockRatio() const
+{
+    const auto* a = bodyFor (param::bodyA);
+    const auto* b = bodyFor (param::bodyB);
+    if (a == nullptr || b == nullptr)
+        return std::nullopt;
 
-    const bool autoOct = state.getRawParameterValue (param::autoOctave)->load() >= 0.5f;
-    const auto octaves = autoOct ? pitch::autoOctaveShift (f)
-                                 : static_cast<int> (state.getRawParameterValue (param::octaveShiftA)->load());
+    const bool orbit = state.getRawParameterValue (param::periodSource)->load() >= 0.5f;
+    return database.lockRatio (a->id, b->id, orbit ? "orbit" : "spin_orbit");
+}
 
-    auto hz = pitch::shiftOctaves (f, octaves);
+pitch::PairTones EclipticAudioProcessor::computeTones (double transposeSemitones) const
+{
+    const auto* a = bodyFor (param::bodyA);
+    const auto* b = bodyFor (param::bodyB);
+    if (a == nullptr || b == nullptr)
+        return {};
 
-    if (state.getRawParameterValue (param::quantize)->load() >= 0.5f)
-        hz = pitch::quantizeChromatic (hz, state.getRawParameterValue (param::masterTune)->load());
+    const bool orbit = state.getRawParameterValue (param::periodSource)->load() >= 0.5f;
+    const auto mode  = static_cast<pitch::PitchMode> (static_cast<int> (state.getRawParameterValue (param::pitchMode)->load()));
 
-    if (state.getRawParameterValue (param::inclination)->load() >= 0.5f && body.inclinationDeg.has_value())
-        hz = pitch::applyCents (hz, pitch::inclinationDetuneCents (*body.inclinationDeg));
+    pitch::PairInput in;
+    in.periodA = orbit ? a->orbitPeriodS : a->rotationPeriodS;
+    in.periodB = orbit ? b->orbitPeriodS : b->rotationPeriodS;
+    in.mode = mode;
+    in.lockRatioBOverA = currentLockRatio().value_or (0.0);
+    in.a4Hz = state.getRawParameterValue (param::masterTune)->load();
+    in.transposeSemitones = transposeSemitones
+                          + 12.0 * state.getRawParameterValue (param::octaveOffset)->load();
 
-    // Keep the oscillator inside a sane range even with manual octave shifts.
-    return juce::jlimit (1.0, 20000.0, hz);
+    auto tones = pitch::computePair (in);
+
+    // Inclination detune is a design mapping. It would corrupt a measured or locked
+    // ratio, so it only applies in Playable mode.
+    if (mode == pitch::PitchMode::Playable && state.getRawParameterValue (param::inclination)->load() >= 0.5f)
+    {
+        if (a->inclinationDeg) tones.hzA = pitch::applyCents (tones.hzA, pitch::inclinationDetuneCents (*a->inclinationDeg));
+        if (b->inclinationDeg) tones.hzB = pitch::applyCents (tones.hzB, pitch::inclinationDetuneCents (*b->inclinationDeg));
+    }
+
+    return tones;
+}
+
+juce::String EclipticAudioProcessor::describeMapping() const
+{
+    const auto* a = bodyFor (param::bodyA);
+    const auto* b = bodyFor (param::bodyB);
+    if (a == nullptr || b == nullptr)
+        return "No body data loaded.";
+
+    const bool orbit  = state.getRawParameterValue (param::periodSource)->load() >= 0.5f;
+    const auto mode   = static_cast<pitch::PitchMode> (static_cast<int> (state.getRawParameterValue (param::pitchMode)->load()));
+    const auto tones  = computeTones (0.0);
+    const auto lock   = currentLockRatio();
+    const auto source = juce::String (orbit ? "orbit" : "spin");
+    const auto offset = static_cast<int> (state.getRawParameterValue (param::octaveOffset)->load());
+    const auto offsetNote = offset != 0 ? " (incl. octave offset " + juce::String (offset) + ")" : juce::String();
+
+    juce::StringArray lines;
+
+    switch (mode)
+    {
+        case pitch::PitchMode::Playable:
+            lines.add ("PLAYABLE: each voice shifted on its own, then quantized. Keeps note names, not the measured ratio.");
+            break;
+        case pitch::PitchMode::RawRatio:
+            lines.add ("RAW RATIO: one shared octave shift. The interval you hear is the measured ratio.");
+            break;
+        case pitch::PitchMode::ResonanceLock:
+            lines.add (lock ? "RESONANCE LOCK: B snapped to the idealized resonance; A stays measured."
+                            : "RESONANCE LOCK: no stored resonance for this pair, so this is the raw ratio.");
+            break;
+    }
+
+    const auto periodA = orbit ? a->orbitPeriodS : a->rotationPeriodS;
+    const auto periodB = orbit ? b->orbitPeriodS : b->rotationPeriodS;
+
+    lines.add ("A: " + a->name + " " + source + " " + formatPeriod (periodA) + "  x 2^" + juce::String (tones.octavesA)
+               + "  = " + juce::String (tones.hzA, 1) + " Hz" + offsetNote);
+    lines.add ("B: " + b->name + " " + source + " " + formatPeriod (periodB) + "  x 2^" + juce::String (tones.octavesB)
+               + "  = " + juce::String (tones.hzB, 1) + " Hz"
+               + (tones.locked ? "  (locked)" : juce::String()));
+
+    const auto measured = periodA / periodB;   // f_B / f_A
+    juce::String ratioLine = "B/A heard " + juce::String (tones.hzB / tones.hzA, 4)
+                           + "  |  measured " + juce::String (measured, 4);
+    if (lock)
+        ratioLine += "  |  resonance " + formatRatio (*lock) + " ("
+                   + juce::String (pitch::centsBetween (*lock, measured), 1) + " cents from measured)";
+    lines.add (ratioLine);
+
+    if (mode == pitch::PitchMode::Playable && state.getRawParameterValue (param::inclination)->load() >= 0.5f)
+        lines.add ("Inclination detune ON: design mapping (up to 50 cents at 90 deg), not a measurement.");
+
+    if (! tones.inAudibleRange)
+        lines.add ("WARNING: these two are too far apart to hear at one shared shift. Try Playable mode.");
+
+    return lines.joinIntoString ("\n");
+}
+
+int EclipticAudioProcessor::getNumPrograms()
+{
+    return static_cast<int> (presets().size());
+}
+
+const juce::String EclipticAudioProcessor::getProgramName (int index)
+{
+    return juce::isPositiveAndBelow (index, getNumPrograms()) ? presets()[static_cast<size_t> (index)].name : "";
+}
+
+void EclipticAudioProcessor::setParam (const char* id, float plainValue)
+{
+    if (auto* p = state.getParameter (id))
+        p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
+}
+
+void EclipticAudioProcessor::setCurrentProgram (int index)
+{
+    if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+        return;
+
+    currentProgram = index;
+    const auto& p = presets()[static_cast<size_t> (index)];
+
+    auto indexOfId = [this] (const char* id)
+    {
+        const auto& bodies = database.bodies();
+        for (size_t i = 0; i < bodies.size(); ++i)
+            if (bodies[i].id == id)
+                return static_cast<int> (i);
+        return 0;
+    };
+
+    setParam (param::bodyA, static_cast<float> (indexOfId (p.bodyA)));
+    setParam (param::bodyB, static_cast<float> (indexOfId (p.bodyB)));
+    setParam (param::periodSource, static_cast<float> (p.periodSource));
+    setParam (param::pitchMode, static_cast<float> (p.pitchMode));
 }
 
 void EclipticAudioProcessor::prepareToPlay (double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     gate.reset (sampleRate, 0.05);
-    frequency.reset (sampleRate, 0.02);
-    frequency.setCurrentAndTargetValue (computeVoiceAFrequency());
-    phase = 0.0;
-    heldNotes = 0;
+    freqA.reset (sampleRate, 0.03);
+    freqB.reset (sampleRate, 0.03);
+
+    const auto tones = computeTones (transposeSemis.load());
+    freqA.setCurrentAndTargetValue (juce::jlimit (1.0, 20000.0, tones.hzA));
+    freqB.setCurrentAndTargetValue (juce::jlimit (1.0, 20000.0, tones.hzB));
+
+    phaseA = phaseB = 0.0;
+    heldNotes.clear();
+    heldNotes.reserve (128);
 }
 
 bool EclipticAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -108,38 +277,62 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         const auto msg = metadata.getMessage();
 
         if (msg.isNoteOn())
-            ++heldNotes;
+        {
+            if (heldNotes.size() < 128) // stays within the reserved capacity: no allocation here
+                heldNotes.push_back (msg.getNoteNumber());
+        }
         else if (msg.isNoteOff())
-            heldNotes = juce::jmax (0, heldNotes - 1);
+        {
+            const auto it = std::find (heldNotes.rbegin(), heldNotes.rend(), msg.getNoteNumber());
+            if (it != heldNotes.rend())
+                heldNotes.erase (std::next (it).base());
+        }
         else if (msg.isAllNotesOff() || msg.isAllSoundOff())
-            heldNotes = 0;
+        {
+            heldNotes.clear();
+        }
     }
 
-    gate.setTargetValue (heldNotes > 0 ? 1.0f : 0.0f);
-    frequency.setTargetValue (computeVoiceAFrequency());
+    // Last-note priority. The transpose is kept after release so the tail does not jump.
+    if (! heldNotes.empty())
+        transposeSemis = state.getRawParameterValue (param::keyTranspose)->load() >= 0.5f
+                       ? static_cast<double> (heldNotes.back() - 60) : 0.0;
 
-    const auto level  = state.getRawParameterValue (param::levelA)->load();
-    const bool saw    = state.getRawParameterValue (param::waveformA)->load() >= 0.5f;
+    gate.setTargetValue (heldNotes.empty() ? 0.0f : 1.0f);
+
+    const auto tones = computeTones (transposeSemis.load());
+    freqA.setTargetValue (juce::jlimit (1.0, 20000.0, tones.hzA));
+    freqB.setTargetValue (juce::jlimit (1.0, 20000.0, tones.hzB));
+
+    const auto levelA = state.getRawParameterValue (param::levelA)->load();
+    const auto levelB = state.getRawParameterValue (param::levelB)->load();
+    const bool sawA   = state.getRawParameterValue (param::waveformA)->load() >= 0.5f;
+    const bool sawB   = state.getRawParameterValue (param::waveformB)->load() >= 0.5f;
     const auto numCh  = buffer.getNumChannels();
+
+    auto osc = [] (double phase, bool saw)
+    {
+        return saw ? 2.0 * phase - 1.0 : std::sin (juce::MathConstants<double>::twoPi * phase);
+    };
 
     for (int i = 0; i < buffer.getNumSamples(); ++i)
     {
-        const auto sample = saw ? static_cast<float> (2.0 * phase - 1.0)
-                                : static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * phase));
-        const auto out = sample * level * gate.getNextValue();
+        const auto g = gate.getNextValue();
+        const auto out = static_cast<float> ((osc (phaseA, sawA) * levelA + osc (phaseB, sawB) * levelB) * 0.5 * g);
 
         for (int ch = 0; ch < numCh; ++ch)
             buffer.setSample (ch, i, out);
 
-        phase += frequency.getNextValue() / currentSampleRate;
-        phase -= std::floor (phase);
+        phaseA += freqA.getNextValue() / currentSampleRate;
+        phaseB += freqB.getNextValue() / currentSampleRate;
+        phaseA -= std::floor (phaseA);
+        phaseB -= std::floor (phaseB);
     }
 }
 
 juce::AudioProcessorEditor* EclipticAudioProcessor::createEditor()
 {
-    // Phase 1 uses the generic editor; the orbit-view UI comes in phase 6.
-    return new juce::GenericAudioProcessorEditor (*this);
+    return new EclipticAudioProcessorEditor (*this);
 }
 
 void EclipticAudioProcessor::getStateInformation (juce::MemoryBlock& destData)

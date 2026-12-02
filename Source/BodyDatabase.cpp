@@ -97,6 +97,25 @@ namespace ecliptic
         return nullptr;
     }
 
+    std::optional<double> BodyDatabase::lockRatio (const juce::String& idA, const juce::String& idB,
+                                                   const juce::String& kind) const noexcept
+    {
+        for (const auto& r : resonanceList)
+        {
+            if (r.kind != kind || r.numerator <= 0 || r.denominator <= 0)
+                continue;
+
+            // a completes 'numerator' cycles while b completes 'denominator', so f_b / f_a = den / num.
+            if (r.a == idA && r.b == idB)
+                return static_cast<double> (r.denominator) / static_cast<double> (r.numerator);
+
+            if (r.a == idB && r.b == idA)
+                return static_cast<double> (r.numerator) / static_cast<double> (r.denominator);
+        }
+
+        return std::nullopt;
+    }
+
     juce::StringArray BodyDatabase::names() const
     {
         juce::StringArray result;

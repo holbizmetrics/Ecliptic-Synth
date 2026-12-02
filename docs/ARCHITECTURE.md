@@ -3,40 +3,49 @@
 ## Principles
 
 - **Data is the patch.** Selecting a body loads real values into oscillators, filters and modulators; the user can override everything.
-- **Honest by design.** Every data-driven parameter can show its source and scaling (for example "Haumea spin × 2^22").
-- **Three layers of realism:** real recordings as samples, real numbers as mappings, creative synthesis on top.
-- **Playable first.** Pitches quantize to a scale by default; "raw ratio" mode keeps pure data tuning.
+- **Show where measurement ends and sound design begins.** Every data-driven parameter shows its source and scaling (for example "Haumea spin x 2^22"). Every creative mapping is labelled as one, on the control itself.
+- **Prove the hook before adding engines.** v1 is two orbital oscillators. The atmosphere comes next. Wavetables and granular are added only if v1 is fun to play.
+- **Playable and honest at once.** Playable mode quantizes, Raw ratio keeps the measured ratio, Resonance lock idealizes it. The readout always says which is active.
 
-## Signal flow
+## v1 signal flow
 
 ```
-                 ┌──────────── Body database (bodies.json) ────────────┐
-                 │ real values                                         │
-                 ▼                                                     ▼
-  Orbital oscillators A/B ─┐
-  Data wavetables ─────────┼──► Mixer ──► Atmosphere stage ──► Output
-  Granular engine ─────────┘
-                 ▲                                                     ▲
-                 └───── Light-curve modulators + mod matrix ───────────┘
+  Body database (bodies.json) ──► pitch mapping (mode, shared or per-voice octave shift)
+                                              │
+                         keyboard transpose ──┤  (last held key, C4 = data pitch)
+                                              ▼
+                     Voice A ──┐
+                               ├──► Mixer ──► Output        (next: Atmosphere stage before Output)
+                     Voice B ──┘
 ```
+
+## Pitch mapping
+
+`f = 1 / period`, shifted by whole octaves: `f_audio = f x 2^n`.
+
+- **Browsing window:** 200-400 Hz. Used by Playable mode per voice, and by Raw ratio and Resonance lock for the lower voice of the pair.
+- **Per-voice shifts** keep pitch classes only. **One shared shift** keeps the measured ratio. Pairs too far apart for a shared shift (for example Eris orbit with Haumea spin) are flagged as out of range in the readout.
+- **Resonance lock** uses stored resonances (`resonances` in `bodies.json`), given as cycle counts a:b over the same span; f_b / f_a = b / a. Pluto:Neptune 2:3 gives Neptune = 1.5 x Pluto.
 
 ## Modules
 
-### Orbital oscillators (A, B)
-Body, period source (rotation / orbit / moon orbit), octave shift (auto or 0–60), quantize, ratio lock B:A from real resonances, waveform, level, pan.
-**Inclination** (0–90°, default = the body's real orbital tilt, Pluto ≈ 17°, Eris ≈ 44°) detunes and widens the further a world orbits from the ecliptic.
+### Orbital oscillators (A, B) — v1
+Body A and B, shared period source (rotation or orbit), pitch mode, key transpose, octave offset (-4 to +4), master tune (A4 for quantizing), waveform and level per voice.
+**Inclination detune** is a design mapping, not physics: up to 50 cents at 90 deg of orbital tilt (Pluto about 17 deg, Eris about 44 deg). It applies in Playable mode only, because it would corrupt a measured or locked ratio.
 
-### Data wavetables
-Single-cycle frames (2048 samples) cut from public-domain plasma-wave recordings (Voyager, Cassini, Juno, Earth's chorus). Frame position, morph, smoothing, freeze.
+### Atmosphere stage — next
+Medium (air, thin air, ground, gas giant, vacuum), surface pressure (log, 0-92 bar), gas mix (absorption and speed of sound), listener distance (more high-frequency loss and delay), Mars dispersion (lows travel slower than highs), wind. Airless bodies switch to a contact (ground) resonator.
+Measured inputs (pressure, gas mix, speed of sound) and designed parts (filter curves, resonator model) are labelled separately.
+**Listening test:** with source, pitch and playback level matched, can you hear what the medium changes? (Not: "Pluto must sound darker than Earth", which assumes the answer and is confounded by loudness.)
 
-### Granular engine
-Source, position and spray, grain size 5–500 ms, density 1–200 grains/s, pitch spread, reverse chance.
+### Light-curve modulators (2) — later
+Measured brightness over one rotation, rate (physical x 2^n or tempo sync), depth, destination via mod matrix.
 
-### Atmosphere stage
-Medium (air / thin air / ground / gas giant / vacuum), surface pressure (log, 0–92 bar), gas mix (sets absorption and speed of sound), listener distance (more high-frequency loss and delay), Mars dispersion (lows travel slower than highs), wind. Airless bodies switch to a contact (ground) resonator.
+### Data wavetables and granular engine — only if v1 earns them
+Single-cycle frames cut from public-domain plasma-wave recordings (Voyager, Cassini, Juno, Earth's chorus), and a grain engine over the same recordings.
 
-### Light-curve modulators (2)
-Measured brightness over one rotation, rate (physical × 2^n or tempo sync), depth, destination via mod matrix.
+## Orbit view (UI) — later
+Click a body and see immediately which period drives the pitch, how it was scaled, and what that choice changes in the patch. v1 already shows this as a text readout; the orbit view draws it.
 
 ## Data pipeline
 

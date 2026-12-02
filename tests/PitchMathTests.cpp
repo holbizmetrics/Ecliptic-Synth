@@ -65,6 +65,98 @@ TEST_CASE ("Inclination detune scales linearly and clamps", "[pitch]")
     REQUIRE_THAT (applyCents (440.0, 1200.0), WithinAbs (880.0, 1e-9));
 }
 
+// ---------------------------------------------------------------------------
+// Two-voice modes, pinned on the Pluto : Neptune demo (2:3 orbital resonance)
+// ---------------------------------------------------------------------------
+namespace
+{
+    constexpr double year           = 365.25 * day;
+    constexpr double plutoOrbitS    = 247.94 * year;
+    constexpr double neptuneOrbitS  = 164.8 * year;
+    constexpr double measuredRatio  = 247.94 / 164.8;   // f_Neptune / f_Pluto ~= 1.5045
+
+    PairInput plutoNeptune (PitchMode mode)
+    {
+        PairInput in;
+        in.periodA = plutoOrbitS;
+        in.periodB = neptuneOrbitS;
+        in.mode = mode;
+        in.lockRatioBOverA = 3.0 / 2.0;  // Pluto orbits 2 times per 3 Neptune orbits
+        return in;
+    }
+}
+
+TEST_CASE ("Playable mode keeps pitch classes but inverts Pluto:Neptune into a fourth", "[pitch][modes]")
+{
+    const auto p = computePair (plutoNeptune (PitchMode::Playable));
+
+    // Different per-voice shifts: Pluto 41 octaves, Neptune 40.
+    REQUIRE (p.octavesA == 41);
+    REQUIRE (p.octavesB == 40);
+    REQUIRE (p.hzA > p.hzB);                                           // Pluto now sits ABOVE Neptune
+    REQUIRE_THAT (p.hzA / p.hzB, WithinRel (std::exp2 (5.0 / 12.0), 1e-9)); // quantized perfect fourth
+    REQUIRE_FALSE (p.locked);
+}
+
+TEST_CASE ("Raw ratio mode preserves the measured ratio with one shared shift", "[pitch][modes]")
+{
+    const auto p = computePair (plutoNeptune (PitchMode::RawRatio));
+
+    REQUIRE (p.octavesA == p.octavesB);
+    REQUIRE (p.hzA >= kDefaultWindowLowHz);                            // lower voice lands in the window
+    REQUIRE (p.hzA < 2.0 * kDefaultWindowLowHz);
+    REQUIRE_THAT (p.hzB / p.hzA, WithinRel (measuredRatio, 1e-12));
+    REQUIRE_THAT (centsBetween (p.hzA * 1.5, p.hzB), WithinAbs (5.2, 0.1)); // ~5 cents wide of a pure fifth
+    REQUIRE_FALSE (p.locked);
+}
+
+TEST_CASE ("Resonance lock snaps B to an exact 3:2 and leaves A measured", "[pitch][modes]")
+{
+    const auto raw    = computePair (plutoNeptune (PitchMode::RawRatio));
+    const auto locked = computePair (plutoNeptune (PitchMode::ResonanceLock));
+
+    REQUIRE (locked.locked);
+    REQUIRE_THAT (locked.hzA, WithinRel (raw.hzA, 1e-12));
+    REQUIRE_THAT (locked.hzB / locked.hzA, WithinRel (1.5, 1e-12));
+}
+
+TEST_CASE ("Resonance lock without a ratio falls back to raw ratio", "[pitch][modes]")
+{
+    auto in = plutoNeptune (PitchMode::ResonanceLock);
+    in.lockRatioBOverA = 0.0;
+    const auto p = computePair (in);
+
+    REQUIRE_FALSE (p.locked);
+    REQUIRE_THAT (p.hzB / p.hzA, WithinRel (measuredRatio, 1e-12));
+}
+
+TEST_CASE ("Keyboard transpose moves both voices and keeps their ratio", "[pitch][modes]")
+{
+    for (auto mode : { PitchMode::Playable, PitchMode::RawRatio, PitchMode::ResonanceLock })
+    {
+        auto in = plutoNeptune (mode);
+        const auto base = computePair (in);
+        in.transposeSemitones = 12.0;
+        const auto up = computePair (in);
+
+        REQUIRE_THAT (up.hzA, WithinRel (2.0 * base.hzA, 1e-12));
+        REQUIRE_THAT (up.hzB / up.hzA, WithinRel (base.hzB / base.hzA, 1e-12));
+    }
+}
+
+TEST_CASE ("Raw ratio flags pairs too far apart to hear", "[pitch][modes]")
+{
+    PairInput in;
+    in.periodA = 557.0 * year;   // Eris orbit
+    in.periodB = 3.915 * hour;   // Haumea spin: ~2^20 faster
+    in.mode = PitchMode::RawRatio;
+
+    REQUIRE_FALSE (computePair (in).inAudibleRange);
+
+    in.mode = PitchMode::Playable;
+    REQUIRE (computePair (in).inAudibleRange);
+}
+
 TEST_CASE ("Invalid input is safe", "[pitch]")
 {
     REQUIRE (frequencyFromPeriod (0.0) == 0.0);

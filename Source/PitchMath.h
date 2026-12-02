@@ -69,4 +69,81 @@ namespace ecliptic::pitch
     {
         return hz * std::exp2 (cents / 1200.0);
     }
+
+    inline double centsBetween (double hzLow, double hzHigh) noexcept
+    {
+        return (hzLow > 0.0 && hzHigh > 0.0) ? 1200.0 * std::log2 (hzHigh / hzLow) : 0.0;
+    }
+
+    // ---------------------------------------------------------------------
+    // Two-voice pitch modes
+    // ---------------------------------------------------------------------
+    //
+    // Playable       Each voice is shifted into the window on its own, then
+    //                quantized. Keeps pitch classes (intervals modulo octaves),
+    //                NOT the measured frequency ratio. Good for browsing worlds.
+    // RawRatio       ONE shared octave shift for both voices, chosen so the
+    //                lower voice lands in the window. The measured ratio
+    //                survives exactly. No quantizing.
+    // ResonanceLock  Like RawRatio, but voice B is snapped to the idealized
+    //                resonance ratio (e.g. 3:2). Voice A stays on its measured
+    //                tone. Falls back to RawRatio when no lock ratio is given.
+    enum class PitchMode { Playable = 0, RawRatio = 1, ResonanceLock = 2 };
+
+    struct PairInput
+    {
+        double periodA { 0.0 };            // seconds
+        double periodB { 0.0 };            // seconds
+        PitchMode mode { PitchMode::RawRatio };
+        double lockRatioBOverA { 0.0 };    // f_B / f_A for ResonanceLock; <= 0 means none
+        double transposeSemitones { 0.0 }; // keyboard transpose, applied to both voices
+        double a4Hz { kDefaultA4Hz };
+        double windowLowHz { kDefaultWindowLowHz };
+    };
+
+    struct PairTones
+    {
+        double hzA { 0.0 };
+        double hzB { 0.0 };
+        int octavesA { 0 };
+        int octavesB { 0 };
+        bool locked { false };             // true when the resonance lock was applied
+        bool inAudibleRange { true };      // both voices within 20 Hz to 20 kHz
+    };
+
+    inline PairTones computePair (const PairInput& in) noexcept
+    {
+        PairTones out;
+        const auto fA = frequencyFromPeriod (in.periodA);
+        const auto fB = frequencyFromPeriod (in.periodB);
+
+        if (in.mode == PitchMode::Playable)
+        {
+            out.octavesA = autoOctaveShift (fA, in.windowLowHz);
+            out.octavesB = autoOctaveShift (fB, in.windowLowHz);
+            out.hzA = quantizeChromatic (shiftOctaves (fA, out.octavesA), in.a4Hz);
+            out.hzB = quantizeChromatic (shiftOctaves (fB, out.octavesB), in.a4Hz);
+        }
+        else
+        {
+            const auto lower = (fA > 0.0 && fB > 0.0) ? (fA < fB ? fA : fB) : (fA > 0.0 ? fA : fB);
+            const auto shared = autoOctaveShift (lower, in.windowLowHz);
+            out.octavesA = out.octavesB = shared;
+            out.hzA = shiftOctaves (fA, shared);
+            out.hzB = shiftOctaves (fB, shared);
+
+            if (in.mode == PitchMode::ResonanceLock && in.lockRatioBOverA > 0.0)
+            {
+                out.hzB = out.hzA * in.lockRatioBOverA;
+                out.locked = true;
+            }
+        }
+
+        const auto t = std::exp2 (in.transposeSemitones / 12.0);
+        out.hzA *= t;
+        out.hzB *= t;
+
+        out.inAudibleRange = out.hzA >= 20.0 && out.hzA <= 20000.0 && out.hzB >= 20.0 && out.hzB <= 20000.0;
+        return out;
+    }
 } // namespace ecliptic::pitch

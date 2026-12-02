@@ -39,6 +39,12 @@ namespace ecliptic
         const std::vector<Resonance>& resonances() const noexcept { return resonanceList; }
 
         const Body* findById (const juce::String& id) const noexcept;
+
+        // Idealized frequency ratio f_B / f_A from a stored resonance between the two
+        // bodies, for the given kind ("orbit" or "spin_orbit"). Resonance ratios are
+        // stored as cycle counts a:b over the same time span, e.g. Pluto:Neptune 2:3.
+        std::optional<double> lockRatio (const juce::String& idA, const juce::String& idB,
+                                         const juce::String& kind) const noexcept;
         juce::StringArray names() const;
 
     private:

@@ -37,6 +37,7 @@ if(ECLIPTIC_BUILD_PLUGIN)
 
     target_sources(Ecliptic PRIVATE
         Source/BodyDatabase.cpp
+        Source/PluginEditor.cpp
         Source/PluginProcessor.cpp)
 
     target_include_directories(Ecliptic PRIVATE Source)
@@ -54,6 +55,27 @@ if(ECLIPTIC_BUILD_PLUGIN)
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
+            juce::juce_recommended_warning_flags)
+
+    # Headless smoke test against the real processor (renders audio, optional demo WAV).
+    # Built as its own console app that compiles the processor sources again.
+    juce_add_console_app(EclipticSmokeTest PRODUCT_NAME "EclipticSmokeTest")
+    target_sources(EclipticSmokeTest PRIVATE
+        tests/SmokeTest.cpp
+        Source/BodyDatabase.cpp
+        Source/PluginEditor.cpp
+        Source/PluginProcessor.cpp)
+    target_include_directories(EclipticSmokeTest PRIVATE Source)
+    target_compile_definitions(EclipticSmokeTest PRIVATE
+        JucePlugin_Name="Ecliptic"
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0)
+    target_link_libraries(EclipticSmokeTest
+        PRIVATE
+            EclipticData
+            juce::juce_audio_utils
+        PUBLIC
+            juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
 endif()
 
