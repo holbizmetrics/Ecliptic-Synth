@@ -163,7 +163,6 @@ juce::String EclipticAudioProcessor::describeMapping() const
     const auto lock   = currentLockRatio();
     const auto source = juce::String (orbit ? "orbit" : "spin");
     const auto offset = static_cast<int> (state.getRawParameterValue (param::octaveOffset)->load());
-    const auto offsetNote = offset != 0 ? " (incl. octave offset " + juce::String (offset) + ")" : juce::String();
 
     juce::StringArray lines;
 
@@ -184,11 +183,31 @@ juce::String EclipticAudioProcessor::describeMapping() const
     const auto periodA = orbit ? a->orbitPeriodS : a->rotationPeriodS;
     const auto periodB = orbit ? b->orbitPeriodS : b->rotationPeriodS;
 
-    lines.add ("A: " + a->name + " " + source + " " + formatPeriod (periodA) + "  x 2^" + juce::String (tones.octavesA)
-               + "  = " + juce::String (tones.hzA, 1) + " Hz" + offsetNote);
-    lines.add ("B: " + b->name + " " + source + " " + formatPeriod (periodB) + "  x 2^" + juce::String (tones.octavesB)
-               + "  = " + juce::String (tones.hzB, 1) + " Hz"
-               + (tones.locked ? "  (locked)" : juce::String()));
+    const bool inclinationOn = mode == pitch::PitchMode::Playable
+                            && state.getRawParameterValue (param::inclination)->load() >= 0.5f;
+
+    // Steps between the shifted data frequency and the final pitch, in order.
+    auto finalSteps = [&] (bool isB, const Body& body)
+    {
+        juce::StringArray steps;
+        if (mode == pitch::PitchMode::Playable)                  steps.add ("quantized");
+        if (isB && tones.locked)                                 steps.add ("locked " + formatRatio (*lock) + " to A");
+        if (inclinationOn && body.inclinationDeg.has_value())    steps.add ("inclination detune");
+        if (offset != 0)                                         steps.add ("octave offset " + juce::String (offset));
+        return steps.isEmpty() ? juce::String ("unchanged") : steps.joinIntoString (", ");
+    };
+
+    auto voiceLine = [&] (const juce::String& tag, const Body& body, double period, int octaves,
+                          double shifted, double finalHz, bool isB)
+    {
+        return tag + ": " + body.name + " " + source + " P = " + formatPeriod (period)
+             + "  |  2^" + juce::String (octaves) + " / P = " + juce::String (shifted, 2) + " Hz"
+             + "  |  final " + juce::String (finalHz, 2) + " Hz (" + finalSteps (isB, body) + ")";
+    };
+
+    lines.add (voiceLine ("A", *a, periodA, tones.octavesA, tones.shiftedA, tones.hzA, false));
+    lines.add (voiceLine ("B", *b, periodB, tones.octavesB, tones.shiftedB, tones.hzB, true));
+    lines.add ("Final pitch is at C4 (key transpose moves it with the keyboard).");
 
     const auto measured = periodA / periodB;   // f_B / f_A
     juce::String ratioLine = "B/A heard " + juce::String (tones.hzB / tones.hzA, 4)
@@ -198,7 +217,7 @@ juce::String EclipticAudioProcessor::describeMapping() const
                    + juce::String (pitch::centsBetween (*lock, measured), 1) + " cents from measured)";
     lines.add (ratioLine);
 
-    if (mode == pitch::PitchMode::Playable && state.getRawParameterValue (param::inclination)->load() >= 0.5f)
+    if (inclinationOn)
         lines.add ("Inclination detune ON: design mapping (up to 50 cents at 90 deg), not a measurement.");
 
     if (! tones.inAudibleRange)

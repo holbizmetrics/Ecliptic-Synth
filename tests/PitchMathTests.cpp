@@ -157,6 +157,21 @@ TEST_CASE ("Raw ratio flags pairs too far apart to hear", "[pitch][modes]")
     REQUIRE (computePair (in).inAudibleRange);
 }
 
+TEST_CASE ("Shifted frequency is 2^n / period and stays separate from the final pitch", "[pitch][modes]")
+{
+    auto in = plutoNeptune (PitchMode::Playable);
+    in.transposeSemitones = 3.0;
+    const auto p = computePair (in);
+
+    REQUIRE_THAT (p.shiftedA, WithinRel (std::ldexp (1.0, p.octavesA) / plutoOrbitS, 1e-12));
+    REQUIRE_THAT (p.shiftedB, WithinRel (std::ldexp (1.0, p.octavesB) / neptuneOrbitS, 1e-12));
+    REQUIRE (std::abs (p.hzA - p.shiftedA) > 1.0);   // quantize + transpose moved the final pitch
+
+    const auto locked = computePair (plutoNeptune (PitchMode::ResonanceLock));
+    REQUIRE_THAT (locked.shiftedB / locked.shiftedA, WithinRel (measuredRatio, 1e-12)); // shifted keeps data
+    REQUIRE_THAT (locked.hzB / locked.hzA, WithinRel (1.5, 1e-12));                     // final is locked
+}
+
 TEST_CASE ("Invalid input is safe", "[pitch]")
 {
     REQUIRE (frequencyFromPeriod (0.0) == 0.0);

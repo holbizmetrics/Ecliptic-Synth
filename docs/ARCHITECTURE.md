@@ -3,7 +3,7 @@
 ## Principles
 
 - **Data is the patch.** Selecting a body loads real values into oscillators, filters and modulators; the user can override everything.
-- **Show where measurement ends and sound design begins.** Every data-driven parameter shows its source and scaling (for example "Haumea spin x 2^22"). Every creative mapping is labelled as one, on the control itself.
+- **Show where measurement ends and sound design begins.** Every data-driven parameter shows its source and scaling (for example "Haumea spin P = 3.92 h, 2^22 / P = 297.6 Hz"), and keeps that shifted data frequency separate from the final pitch after quantizing, lock, detune or transpose. Every creative mapping is labelled as one, on the control itself.
 - **Prove the hook before adding engines.** v1 is two orbital oscillators. The atmosphere comes next. Wavetables and granular are added only if v1 is fun to play.
 - **Playable and honest at once.** Playable mode quantizes, Raw ratio keeps the measured ratio, Resonance lock idealizes it. The readout always says which is active.
 

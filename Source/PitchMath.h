@@ -103,8 +103,10 @@ namespace ecliptic::pitch
 
     struct PairTones
     {
-        double hzA { 0.0 };
+        double hzA { 0.0 };                // final pitch: after quantize, lock and transpose
         double hzB { 0.0 };
+        double shiftedA { 0.0 };           // 2^n / period: the octave-shifted data frequency,
+        double shiftedB { 0.0 };           // before quantize, lock or transpose
         int octavesA { 0 };
         int octavesB { 0 };
         bool locked { false };             // true when the resonance lock was applied
@@ -121,16 +123,18 @@ namespace ecliptic::pitch
         {
             out.octavesA = autoOctaveShift (fA, in.windowLowHz);
             out.octavesB = autoOctaveShift (fB, in.windowLowHz);
-            out.hzA = quantizeChromatic (shiftOctaves (fA, out.octavesA), in.a4Hz);
-            out.hzB = quantizeChromatic (shiftOctaves (fB, out.octavesB), in.a4Hz);
+            out.shiftedA = shiftOctaves (fA, out.octavesA);
+            out.shiftedB = shiftOctaves (fB, out.octavesB);
+            out.hzA = quantizeChromatic (out.shiftedA, in.a4Hz);
+            out.hzB = quantizeChromatic (out.shiftedB, in.a4Hz);
         }
         else
         {
             const auto lower = (fA > 0.0 && fB > 0.0) ? (fA < fB ? fA : fB) : (fA > 0.0 ? fA : fB);
             const auto shared = autoOctaveShift (lower, in.windowLowHz);
             out.octavesA = out.octavesB = shared;
-            out.hzA = shiftOctaves (fA, shared);
-            out.hzB = shiftOctaves (fB, shared);
+            out.shiftedA = out.hzA = shiftOctaves (fA, shared);
+            out.shiftedB = out.hzB = shiftOctaves (fB, shared);
 
             if (in.mode == PitchMode::ResonanceLock && in.lockRatioBOverA > 0.0)
             {

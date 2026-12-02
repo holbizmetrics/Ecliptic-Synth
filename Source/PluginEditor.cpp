@@ -6,10 +6,10 @@ using namespace ecliptic;
 
 namespace
 {
-    constexpr int kWidth      = 640;
+    constexpr int kWidth      = 820;
     constexpr int kMargin     = 16;
     constexpr int kRowHeight  = 28;
-    constexpr int kReadoutH   = 132;
+    constexpr int kReadoutH   = 180;
     constexpr int kLabelWidth = 220;
 }
 

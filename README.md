@@ -2,7 +2,7 @@
 
 A VST3 synthesizer built from real solar-system data. Pick a world, and its rotation, orbit and atmosphere shape the sound.
 
-Ecliptic is **sonification**, not fake "space recordings". Every data-driven value comes from a measurable property of a body, and the plugin shows how it was scaled, for example `Haumea spin 3.92 h x 2^22 = 297.6 Hz`. Where a mapping is a design choice rather than a measurement, the plugin says so.
+Ecliptic is **sonification**, not fake "space recordings". Every data-driven value comes from a measurable property of a body, and the plugin shows how it was scaled, for example `Haumea spin P = 3.92 h | 2^22 / P = 297.6 Hz`. The readout keeps that octave-shifted data frequency separate from the final pitch you hear after quantizing, resonance lock, detune or transpose. Where a mapping is a design choice rather than a measurement, the plugin says so.
 
 ## How a period becomes a pitch
 
