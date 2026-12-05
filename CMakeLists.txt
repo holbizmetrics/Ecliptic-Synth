@@ -61,6 +61,27 @@ if(ECLIPTIC_BUILD_PLUGIN)
             juce::juce_recommended_lto_flags
             juce::juce_recommended_warning_flags)
 
+    # Host-behaviour stress test (threads, rate/block changes, unprepared calls).
+    juce_add_console_app(EclipticStressTest PRODUCT_NAME "EclipticStressTest")
+    target_sources(EclipticStressTest PRIVATE
+        tests/StressTest.cpp
+        Source/BodyDatabase.cpp
+        Source/PluginEditor.cpp
+        Source/PluginProcessor.cpp)
+    target_include_directories(EclipticStressTest PRIVATE Source)
+    target_compile_definitions(EclipticStressTest PRIVATE
+        JucePlugin_Name="Ecliptic"
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0)
+    target_link_libraries(EclipticStressTest
+        PRIVATE
+            EclipticData
+            juce::juce_audio_utils
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+
     # Headless smoke test against the real processor (renders audio, optional demo WAV).
     # Built as its own console app that compiles the processor sources again.
     juce_add_console_app(EclipticSmokeTest PRODUCT_NAME "EclipticSmokeTest")
@@ -95,7 +116,7 @@ if(ECLIPTIC_BUILD_TESTS)
         GIT_SHALLOW    TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(EclipticTests tests/PitchMathTests.cpp tests/AtmosphereTests.cpp tests/OscillatorTests.cpp)
+    add_executable(EclipticTests tests/PitchMathTests.cpp tests/AtmosphereTests.cpp tests/OscillatorTests.cpp tests/FirFilterTests.cpp)
     target_include_directories(EclipticTests PRIVATE Source)
     target_link_libraries(EclipticTests PRIVATE Catch2::Catch2WithMain)
 

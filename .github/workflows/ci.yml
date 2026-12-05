@@ -31,13 +31,16 @@ jobs:
         run: cmake -S . -B build -A x64   # newest installed Visual Studio
 
       - name: Build VST3, unit tests and smoke test
-        run: cmake --build build --config Release --parallel --target Ecliptic_VST3 EclipticTests EclipticSmokeTest
+        run: cmake --build build --config Release --parallel --target Ecliptic_VST3 EclipticTests EclipticSmokeTest EclipticStressTest
 
       - name: Unit tests
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Smoke test (runs the real processor)
         run: build/EclipticSmokeTest_artefacts/Release/EclipticSmokeTest.exe
+
+      - name: Stress test (host threading, rate and block changes)
+        run: build/EclipticStressTest_artefacts/Release/EclipticStressTest.exe 10
 
       - name: Upload Ecliptic.vst3
         uses: actions/upload-artifact@v4

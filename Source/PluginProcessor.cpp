@@ -53,6 +53,10 @@ EclipticAudioProcessor::EclipticAudioProcessor()
       database (loadEmbeddedDatabase()),
       state (*this, nullptr, "EclipticState", createParameterLayout())
 {
+    for (const auto& b : database.bodies())
+        if (b.air().has_value())
+            airBodies.push_back (&b);
+
     startTimerHz (20);
 }
 
@@ -149,17 +153,12 @@ const Body* EclipticAudioProcessor::bodyFor (const char* paramId) const
 
 const Body* EclipticAudioProcessor::airBody() const
 {
-    const auto airNames = database.namesWithAir();
-    if (airNames.isEmpty())
+    if (airBodies.empty())
         return nullptr;
 
-    const auto index = juce::jlimit (0, airNames.size() - 1,
+    const auto index = juce::jlimit (0, static_cast<int> (airBodies.size()) - 1,
                                      static_cast<int> (state.getRawParameterValue (param::airOf)->load()));
-    for (const auto& b : database.bodies())
-        if (b.name == airNames[index])
-            return &b;
-
-    return nullptr;
+    return airBodies[static_cast<size_t> (index)];
 }
 
 bool EclipticAudioProcessor::atmosphereActive() const
@@ -169,7 +168,7 @@ bool EclipticAudioProcessor::atmosphereActive() const
         && body != nullptr && body->air().has_value();
 }
 
-void EclipticAudioProcessor::timerCallback()
+void EclipticAudioProcessor::updateAirFilter()
 {
     const auto sr = preparedSampleRate.load();
     if (sr <= 0.0)
@@ -180,30 +179,34 @@ void EclipticAudioProcessor::timerCallback()
     const auto d = static_cast<double> (state.getRawParameterValue (param::distance)->load());
 
     const auto signature = (body != nullptr ? body->id : juce::String ("none")) + "|" + juce::String (d, 3) + "|" + juce::String (sr);
-    if (signature == irSignature)
+    if (signature == irSignature && ! airFilterDirty.load())
         return;
-    irSignature = signature;
 
     const auto taps = air ? atmosphere::gaussianImpulse (atmosphere::gaussianK (*air, d), sr)
                           : std::vector<float> { 1.0f };
 
-    juce::AudioBuffer<float> ir (1, static_cast<int> (taps.size()));
-    for (size_t i = 0; i < taps.size(); ++i)
-        ir.setSample (0, static_cast<int> (i), taps[i]);
-
-    irTaps = static_cast<int> (taps.size());
-    airFilter.loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::no,
-                                   juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+    // If the audio thread has not taken the previous update yet, try again on the next tick.
+    if (airFilter.publish (taps))
+    {
+        irSignature = signature;
+        airFilterDirty = false;
+        irTaps = static_cast<int> (taps.size());
+    }
 }
 
 void EclipticAudioProcessor::rebuildAirFilterNow()
 {
     irSignature = {};
-    timerCallback();
+    airFilterDirty = true;
+    updateAirFilter();
 
-    const auto sr = preparedSampleRate.load();
-    if (sr > 0.0)
-        airFilter.prepare ({ sr, static_cast<juce::uint32> (maxBlock), 2 });   // activates the new IR now
+    // Take the swap immediately by running one silent block through the filter.
+    if (airFilter.hasPendingSwap())
+    {
+        float silenceL[1] = { 0.0f }, silenceR[1] = { 0.0f };
+        airFilter.process (silenceL, silenceR, 1);
+        airFilter.reset();
+    }
 }
 
 std::optional<double> EclipticAudioProcessor::currentLockRatio() const
@@ -439,12 +442,22 @@ void EclipticAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
 
     maxBlock = juce::jmax (1, samplesPerBlock);
     voices.setSize (2, maxBlock);
-    airFilter.prepare ({ sampleRate, static_cast<juce::uint32> (maxBlock), 2 });
-    airFilter.reset();
     msDry = msWet = 0.0;
     airGain.reset (sampleRate, 0.05);
     airGain.setCurrentAndTargetValue (1.0f);
-    preparedSampleRate = sampleRate;   // the timer rebuilds the filter for this rate
+    matchWarmup = 0;
+    airWasOn = false;
+
+    // Hosts may call this on the audio thread. The filter only clears its own history
+    // here; new coefficients for this rate arrive from the message thread lock-free.
+    airFilter.reset();
+    airFilterDirty = true;
+    preparedSampleRate = sampleRate;
+}
+
+void EclipticAudioProcessor::releaseResources()
+{
+    preparedSampleRate = 0.0;          // processBlock outputs silence until prepared again
 }
 
 bool EclipticAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -456,6 +469,13 @@ bool EclipticAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
 void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+
+    // A host may call this before prepareToPlay (or after releaseResources): output silence.
+    if (preparedSampleRate.load() <= 0.0 || voices.getNumChannels() < 2 || voices.getNumSamples() < maxBlock)
+    {
+        buffer.clear();
+        return;
+    }
 
     for (const auto metadata : midi)
     {
@@ -542,6 +562,17 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
         if (airOn)
         {
+            // Restart level matching whenever the filter's input history or coefficients change:
+            // until the filter has filled, its output is not representative and the matcher
+            // would see "no wet signal" and boost far too much.
+            if (! airWasOn || airFilter.hasPendingSwap())
+            {
+                matchWarmup = ecliptic::dsp::SwappableFir::kMaxTaps + static_cast<int> (0.05 * currentSampleRate);
+                msDry = msWet = 0.0;
+                if (! airWasOn)
+                    airFilter.reset();
+            }
+
             // Level matching works on the A + B sum, the same signal the mono path used.
             auto meanSquareOfSum = [va, vb, n]
             {
@@ -555,18 +586,34 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             };
 
             const auto dry = meanSquareOfSum();
-            juce::dsp::AudioBlock<float> block (voices.getArrayOfWritePointers(), 2, static_cast<size_t> (n));
-            airFilter.process (juce::dsp::ProcessContextReplacing<float> (block));
+            airFilter.process (va, vb, n);
             const auto wet = meanSquareOfSum();
 
-            const auto coef = std::exp (-static_cast<double> (n) / (0.3 * currentSampleRate));
-            msDry = coef * msDry + (1.0 - coef) * dry;
-            msWet = coef * msWet + (1.0 - coef) * wet;
-
             if (physical)
+            {
                 airGain.setTargetValue (physicalGain);
-            else if (msDry > 1.0e-10 && msWet > 1.0e-12)
-                airGain.setTargetValue (static_cast<float> (juce::jmin (100.0, std::sqrt (msDry / msWet))));
+            }
+            else if (matchWarmup > 0)
+            {
+                matchWarmup -= n;               // hold the current gain while the filter fills
+            }
+            else
+            {
+                const auto coef = std::exp (-static_cast<double> (n) / (0.3 * currentSampleRate));
+                msDry = coef * msDry + (1.0 - coef) * dry;
+                msWet = coef * msWet + (1.0 - coef) * wet;
+
+                if (msDry > 1.0e-10 && msWet > 1.0e-12)
+                {
+                    // Makeup is capped at +24 dB and may rise by at most 12 dB per second;
+                    // it can fall immediately.
+                    constexpr double maxMakeup = 15.85;                       // +24 dB
+                    const auto wanted  = juce::jlimit (1.0, maxMakeup, std::sqrt (msDry / msWet));
+                    const auto ceiling = static_cast<double> (airGain.getCurrentValue())
+                                       * std::pow (10.0, 12.0 * n / currentSampleRate / 20.0);
+                    airGain.setTargetValue (static_cast<float> (juce::jmin (wanted, juce::jmax (1.0, ceiling))));
+                }
+            }
 
             for (int i = 0; i < n; ++i)
             {
@@ -576,14 +623,30 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             }
         }
 
+        airWasOn = airOn;
+
+        // Last line of protection for ears and speakers: never send more than +/-1.0.
+        float blockPeak = 0.0f;
+        auto safe = [&blockPeak] (float v)
+        {
+            const auto a = std::abs (v);
+            if (! (a <= 1.0f))   // also catches NaN
+            {
+                blockPeak = std::isfinite (a) ? juce::jmax (blockPeak, a) : 1.0e9f;
+                return std::isfinite (v) ? juce::jlimit (-1.0f, 1.0f, v) : 0.0f;
+            }
+            blockPeak = juce::jmax (blockPeak, a);
+            return v;
+        };
+
         if (numCh >= 2)
         {
             auto* left  = buffer.getWritePointer (0, start);
             auto* right = buffer.getWritePointer (1, start);
             for (int i = 0; i < n; ++i)
             {
-                left[i]  = gainAL * va[i] + gainBL * vb[i];
-                right[i] = gainAR * va[i] + gainBR * vb[i];
+                left[i]  = safe (gainAL * va[i] + gainBL * vb[i]);
+                right[i] = safe (gainAR * va[i] + gainBR * vb[i]);
             }
             for (int ch = 2; ch < numCh; ++ch)
                 buffer.clear (ch, start, n);
@@ -592,8 +655,13 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         {
             auto* out = buffer.getWritePointer (0, start);
             for (int i = 0; i < n; ++i)
-                out[i] = va[i] + vb[i];
+                out[i] = safe (va[i] + vb[i]);
         }
+
+        if (blockPeak > 1.0f)
+            ++clipCount;
+        if (blockPeak > peakBeforeClip.load())
+            peakBeforeClip = blockPeak;
     }
 }
 

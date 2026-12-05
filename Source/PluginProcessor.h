@@ -1,11 +1,11 @@
 #pragma once
 
 #include "BodyDatabase.h"
+#include "FirFilter.h"
 #include "Oscillator.h"
 #include "PitchMath.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include <juce_dsp/juce_dsp.h>
 
 #include <atomic>
 #include <vector>
@@ -23,7 +23,7 @@ public:
     ~EclipticAudioProcessor() override = default;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
@@ -57,9 +57,18 @@ public:
     // which octave scaling, what is measured and what is a design choice.
     juce::String describeMapping() const;
 
-    // Rebuilds the atmosphere filter now and makes it active for the next block.
-    // For offline use (tests, rendering) where no message loop runs the timer.
-    // Not for use while the host is calling processBlock().
+    // Rebuilds the atmosphere filter if the air, distance or sample rate changed.
+    // Message thread only (the timer calls it). Lock-free towards the audio thread:
+    // new coefficients are handed over and crossfaded in on the next block.
+    void updateAirFilter();
+
+    // Largest absolute sample produced before the output safety clip since the last call
+    // (resets it). The clip limits output to +/-1.0 as a last line of protection.
+    float takePeakBeforeSafetyClip() noexcept { return peakBeforeClip.exchange (0.0f); }
+    int safetyClipCount() const noexcept { return clipCount.load(); }
+
+    // Offline use (tests, rendering), where no message loop runs the timer: builds the
+    // filter now and swaps it in at once. Not for use while a host is processing.
     void rebuildAirFilterNow();
 
 private:
@@ -80,7 +89,7 @@ private:
     static const std::vector<Preset>& presets();
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    void timerCallback() override;   // rebuilds the atmosphere filter off the audio thread
+    void timerCallback() override { updateAirFilter(); }
 
     const ecliptic::Body* bodyFor (const char* paramId) const;
     const ecliptic::Body* airBody() const;
@@ -90,6 +99,7 @@ private:
 
     ecliptic::BodyDatabase database;
     juce::AudioProcessorValueTreeState state;
+    std::vector<const ecliptic::Body*> airBodies;   // bodies with air data, in "Air of" order (no allocation on the audio thread)
     int currentProgram { 0 };
 
     double currentSampleRate { 44100.0 };
@@ -100,14 +110,19 @@ private:
     juce::SmoothedValue<double, juce::ValueSmoothingTypes::Multiplicative> freqA { 220.0 }, freqB { 330.0 };
 
     // Atmosphere stage
-    juce::dsp::Convolution airFilter;
+    ecliptic::dsp::SwappableFir airFilter;
     juce::AudioBuffer<float> voices;        // channel 0 = voice A, channel 1 = voice B (before panning)
     int maxBlock { 512 };
     std::atomic<double> preparedSampleRate { 0.0 };
     std::atomic<int> irTaps { 1 };
     juce::String irSignature;               // message thread only
+    std::atomic<bool> airFilterDirty { true };   // set by prepareToPlay to force a rebuild
     double msDry { 0.0 }, msWet { 0.0 };    // smoothed mean squares for level matching
     juce::SmoothedValue<float> airGain { 1.0f };
+    int matchWarmup { 0 };                  // samples left before level matching may change the gain
+    bool airWasOn { false };
+    std::atomic<float> peakBeforeClip { 0.0f };
+    std::atomic<int> clipCount { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EclipticAudioProcessor)
 };
