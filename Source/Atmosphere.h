@@ -98,6 +98,73 @@ namespace ecliptic::atmosphere
         return (z > 0.0 && zr > 0.0) ? 20.0 * std::log10 (z / zr) : 0.0;
     }
 
+    // Gain that restores a voice's power after the filter |H(f)| = exp(-k f^2), computed
+    // from its fundamental and waveform: a sine has one partial, a saw has partials
+    // h * f with amplitude 1 / h up to Nyquist. Capped at maxGain (default +24 dB).
+    // Monotonic: never decreases as the fundamental rises.
+    inline double matchedMakeup (double k, double fundamentalHz, bool saw, double sampleRate, double maxGain = 15.85) noexcept
+    {
+        if (k <= 0.0 || fundamentalHz <= 0.0)
+            return 1.0;
+
+        double dry = 0.0, wet = 0.0;
+        const auto nyquist = 0.5 * sampleRate;
+        const int partials = saw ? static_cast<int> (nyquist / fundamentalHz) : 1;
+
+        for (int h = 1; h <= (partials < 1 ? 1 : (partials > 400 ? 400 : partials)); ++h)
+        {
+            const auto f = h * fundamentalHz;
+            const auto a2 = 1.0 / (static_cast<double> (h) * h);
+            dry += a2;
+            wet += a2 * std::exp (-2.0 * k * f * f);
+        }
+
+        if (wet <= 0.0)
+            return maxGain;
+        const auto g = std::sqrt (dry / wet);
+        return g < 1.0 ? 1.0 : (g > maxGain ? maxGain : g);
+    }
+
+    // Width (sigma, in samples) of the filter gaussianImpulse() builds: 0 for the identity.
+    inline double gaussianSigmaSamples (double k, double sampleRate, double maxSigmaSamples = 128.0) noexcept
+    {
+        if (k <= 0.0 || sampleRate <= 0.0)
+            return 0.0;
+
+        const auto sigma = std::sqrt (k / (2.0 * kPi * kPi)) * sampleRate;
+        if (sigma < 0.25)
+            return 0.0;
+        return sigma > maxSigmaSamples ? maxSigmaSamples : sigma;
+    }
+
+    // The k a Gaussian FIR of width sigmaSamples realises when run at sampleRate. A filter
+    // built for one rate behaves differently at another, so compute this at the running rate.
+    inline double kForSigmaSamples (double sigmaSamples, double sampleRate) noexcept
+    {
+        if (sigmaSamples <= 0.0 || sampleRate <= 0.0)
+            return 0.0;
+        const auto sigmaT = sigmaSamples / sampleRate;
+        return 2.0 * kPi * kPi * sigmaT * sigmaT;
+    }
+
+    // The k that gaussianImpulse() actually realises at this sample rate: 0 where it
+    // returns the identity filter, and smaller than k where the length cap applies.
+    // Use this (not the requested k) for anything that must match the real filter.
+    inline double effectiveGaussianK (double k, double sampleRate, double maxSigmaSamples = 128.0) noexcept
+    {
+        if (k <= 0.0 || sampleRate <= 0.0)
+            return 0.0;
+
+        auto sigma = std::sqrt (k / (2.0 * kPi * kPi)) * sampleRate;
+        if (sigma < 0.25)
+            return 0.0;
+        if (sigma > maxSigmaSamples)
+            sigma = maxSigmaSamples;
+
+        const auto sigmaT = sigma / sampleRate;
+        return 2.0 * kPi * kPi * sigmaT * sigmaT;
+    }
+
     // Linear-phase FIR whose magnitude is exp(-k f^2): a sampled Gaussian with
     // sigma_t = sqrt(k / (2 pi^2)). DC gain is 1. Sigma is capped at maxSigmaSamples;
     // below 0.25 samples (loss under about 0.5 dB even at 20 kHz) the result is the identity filter.

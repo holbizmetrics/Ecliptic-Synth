@@ -30,7 +30,9 @@ namespace ecliptic::dsp
         }
 
         // Writer thread. Returns false if the previous update has not been taken yet.
-        bool publish (const std::vector<float>& taps) noexcept
+        // 'tag' travels with the coefficients (Ecliptic uses the Gaussian k) and is handed
+        // to the gain function in process().
+        bool publish (const std::vector<float>& taps, double tag = 0.0) noexcept
         {
             if (swapPending.load (std::memory_order_acquire) || taps.empty())
                 return false;
@@ -41,6 +43,7 @@ namespace ecliptic::dsp
             for (int i = 0; i < n; ++i)
                 back.taps[static_cast<size_t> (i)] = taps[static_cast<size_t> (i)];
             back.length = n;
+            back.tag = tag;
 
             swapPending.store (true, std::memory_order_release);
             return true;
@@ -56,14 +59,26 @@ namespace ecliptic::dsp
             writePos = 0;
         }
 
-        // Audio thread: filters channels 0 and 1 in place (n samples each).
+        // Audio thread: filters channels 0 and 1 in place (n samples each), unity gain.
         void process (float* ch0, float* ch1, int n) noexcept
+        {
+            process (ch0, ch1, n, [] (double, int) { return 1.0f; });
+        }
+
+        // Audio thread: as above, with an output gain per coefficient set and channel:
+        // gainFor (tag, channel) -> float. During a swap each set's output is scaled by
+        // its own gain before the crossfade, so a gain meant for one filter is never
+        // applied to the other's output.
+        template <typename GainFn>
+        void process (float* ch0, float* ch1, int n, GainFn&& gainFor) noexcept
         {
             const bool swapping = swapPending.load (std::memory_order_acquire);
             const auto oldIndex = front.load (std::memory_order_relaxed);
             const auto& oldC = slots[static_cast<size_t> (oldIndex)];
             const auto& newC = slots[static_cast<size_t> (1 - oldIndex)];
             float* chans[2] = { ch0, ch1 };
+            const float gOld[2] = { gainFor (oldC.tag, 0), gainFor (oldC.tag, 1) };
+            const float gNew[2] = { swapping ? gainFor (newC.tag, 0) : 0.0f, swapping ? gainFor (newC.tag, 1) : 0.0f };
 
             for (int i = 0; i < n; ++i)
             {
@@ -81,9 +96,9 @@ namespace ecliptic::dsp
                 for (int c = 0; c < 2; ++c)
                 {
                     const auto& h = history[static_cast<size_t> (c)];
-                    auto y = convolve (oldC, h, newest);
+                    auto y = gOld[c] * convolve (oldC, h, newest);
                     if (swapping)
-                        y += mix * (convolve (newC, h, newest) - y);
+                        y += mix * (gNew[c] * convolve (newC, h, newest) - y);
                     chans[c][i] = y;
                 }
 
@@ -102,6 +117,7 @@ namespace ecliptic::dsp
         {
             std::array<float, kMaxTaps> taps {};
             int length { 1 };
+            double tag { 0.0 };
         };
 
         static float convolve (const Coeffs& c, const std::array<float, 2 * kMaxTaps>& h, int newest) noexcept

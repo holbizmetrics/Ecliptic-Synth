@@ -87,3 +87,44 @@ TEST_CASE ("Sigma cap bounds the filter length", "[atmosphere]")
     const auto taps = gaussianImpulse (gaussianK (pluto(), 10000.0), 48000.0, 128.0);
     REQUIRE (taps.size() == 2 * 448 + 1);
 }
+
+TEST_CASE ("Matched makeup: exact for a sine, monotonic in pitch, capped", "[atmosphere]")
+{
+    const auto k = gaussianK (pluto(), 10.0);
+    REQUIRE_THAT (matchedMakeup (k, 300.0, false, 48000.0), WithinRel (std::exp (k * 300.0 * 300.0), 1e-12));
+
+    double previous = 1.0;
+    for (double f = 50.0; f < 2000.0; f *= 1.1)
+    {
+        const auto g = matchedMakeup (k, f, true, 48000.0);
+        REQUIRE (g >= previous - 1e-12);
+        previous = g;
+    }
+
+    REQUIRE_THAT (matchedMakeup (k, 5000.0, false, 48000.0), WithinAbs (15.85, 1e-12));
+    REQUIRE (matchedMakeup (0.0, 300.0, true, 48000.0) == 1.0);
+}
+
+TEST_CASE ("Effective k matches the realised filter, including the length cap", "[atmosphere]")
+{
+    constexpr double fs = 96000.0;
+    REQUIRE (effectiveGaussianK (gaussianK (earth(), 10.0), 48000.0) == 0.0);     // identity filter
+
+    const auto kSmall = gaussianK (pluto(), 10.0);
+    REQUIRE_THAT (effectiveGaussianK (kSmall, fs), WithinRel (kSmall, 1e-12));   // no cap
+
+    const auto kBig = gaussianK (pluto(), 200.0);                                 // sigma > 128 samples at 96 kHz
+    const auto kEff = effectiveGaussianK (kBig, fs);
+    REQUIRE (kEff < kBig);
+    const auto taps = gaussianImpulse (kBig, fs);
+    REQUIRE_THAT (20.0 * std::log10 (magnitudeAt (taps, halfPowerHz (kEff), fs)), WithinAbs (-3.0, 0.1));
+}
+
+TEST_CASE ("A filter's realised k follows the running sample rate", "[atmosphere]")
+{
+    const auto k = gaussianK (pluto(), 10.0);
+    const auto sigma = gaussianSigmaSamples (k, 48000.0);
+    REQUIRE_THAT (kForSigmaSamples (sigma, 48000.0), WithinRel (k, 1e-12));
+    REQUIRE_THAT (kForSigmaSamples (sigma, 96000.0), WithinRel (k / 4.0, 1e-12));   // same taps, double rate: a quarter of k
+    REQUIRE (kForSigmaSamples (0.0, 48000.0) == 0.0);
+}

@@ -85,3 +85,20 @@ TEST_CASE ("Concurrent publish and process stay finite", "[fir]")
     writer.join();
     REQUIRE (finite);
 }
+
+TEST_CASE ("Per-set gains follow their own coefficients through a swap", "[fir]")
+{
+    SwappableFir f;
+    REQUIRE (f.publish ({ 1.0f }, 3.0));                 // identity filter tagged 3
+    auto gain = [] (double tag, int channel) { return static_cast<float> (tag) + static_cast<float> (channel); };
+
+    std::vector<float> a (4, 1.0f), b (4, 1.0f);
+    f.process (a.data(), b.data(), 4, gain);             // swap block: old set (tag 0) -> new set (tag 3)
+    REQUIRE_THAT (a[3], WithinAbs (3.0, 1e-6));          // end of the crossfade: fully the new set's gain
+    REQUIRE_THAT (b[3], WithinAbs (4.0, 1e-6));          // channel 1 gets its own gain
+
+    std::vector<float> c (4, 1.0f), d (4, 1.0f);
+    f.process (c.data(), d.data(), 4, gain);
+    REQUIRE_THAT (c[0], WithinAbs (3.0, 1e-6));
+    REQUIRE_THAT (d[0], WithinAbs (4.0, 1e-6));
+}

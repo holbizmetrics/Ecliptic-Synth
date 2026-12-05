@@ -117,9 +117,6 @@ private:
     std::atomic<int> irTaps { 1 };
     juce::String irSignature;               // message thread only
     std::atomic<bool> airFilterDirty { true };   // set by prepareToPlay to force a rebuild
-    double msDry { 0.0 }, msWet { 0.0 };    // smoothed mean squares for level matching
-    juce::SmoothedValue<float> airGain { 1.0f };
-    int matchWarmup { 0 };                  // samples left before level matching may change the gain
     bool airWasOn { false };
     std::atomic<float> peakBeforeClip { 0.0f };
     std::atomic<int> clipCount { 0 };

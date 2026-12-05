@@ -64,7 +64,7 @@ Over a distance d, the loss in dB grows with f^2 and with d, and it is far large
 
 **Atmosphere level** has two modes:
 
-- **Matched to dry (A/B), the default:** makeup gain keeps the loudness equal, so you hear only what the medium changes.
+- **Matched to dry (A/B), the default:** each voice gets the makeup gain that restores its power, computed from the filter's known response at that voice's partials (no measuring, so no lag). Makeup is capped at +24 dB; beyond that the voice is quieter than dry, and the readout says so.
 - **Physical:** applies the impedance loss relative to the same source on Earth. Pluto's air is about 90 dB quieter, so this mode floors at -80 dB.
 
 **Not modelled yet:** molecular relaxation, which dominates absorption on Earth and Mars at audio frequencies. Also missing: Mars's two speeds of sound, and the contact path through the ground on airless worlds.
@@ -122,6 +122,12 @@ The smoke test also renders these comparisons, all at the same RMS level:
 ```bash
 ./build/EclipticSmokeTest_artefacts/Release/EclipticSmokeTest renders
 ```
+
+## Safety and host behaviour
+
+- `tests/StressTest.cpp` drives the processor like a hard-working DAW. It calls processBlock before prepareToPlay, re-prepares on the audio thread at 44.1-96 kHz with 32-1024 sample blocks, and sends blocks larger than announced. Meanwhile the UI thread rebuilds filters and changes presets, parameters and state. It runs in CI on Windows and in every release.
+- The atmosphere filter swaps its coefficients lock-free (`Source/FirFilter.h`); the audio thread never waits or allocates.
+- A final safety clip limits the output to +/-1.0. The stress test requires that it is almost never needed: under a million blocks of random concurrent changes, the peak before the clip stays below +2 dB, and fewer than 1 in 10,000 blocks touch it.
 
 ## Releases
 

@@ -186,7 +186,13 @@ void EclipticAudioProcessor::updateAirFilter()
                           : std::vector<float> { 1.0f };
 
     // If the audio thread has not taken the previous update yet, try again on the next tick.
-    if (airFilter.publish (taps))
+    // Tag the coefficients with their width in samples. The audio thread turns that into
+    // the k the filter really realises at the rate it is running at (after a sample-rate
+    // change the old filter keeps running for a moment), so the matched-level gain always
+    // fits the filter that is actually processing.
+    const auto sigmaSamples = air ? atmosphere::gaussianSigmaSamples (atmosphere::gaussianK (*air, d), sr) : 0.0;
+
+    if (airFilter.publish (taps, sigmaSamples))
     {
         irSignature = signature;
         airFilterDirty = false;
@@ -344,7 +350,9 @@ juce::String EclipticAudioProcessor::describeMapping() const
     {
         const auto air = *airB->air();
         const auto d   = static_cast<double> (state.getRawParameterValue (param::distance)->load());
-        const auto k   = atmosphere::gaussianK (air, d);
+        const auto kModel = atmosphere::gaussianK (air, d);
+        const auto k   = atmosphere::effectiveGaussianK (kModel, juce::jmax (1.0, preparedSampleRate.load()));
+        const bool lengthCapped = kModel > 0.0 && k > 0.0 && k < 0.999 * kModel;
         const bool computedC = air.measuredSpeedOfSound <= 0.0;
 
         lines.add ("ATMOSPHERE: " + airB->name + " air at " + juce::String (d, 1) + " m  |  p = " + formatPressure (air.pressurePa)
@@ -356,7 +364,9 @@ juce::String EclipticAudioProcessor::describeMapping() const
                    + "  |  loss at A's pitch " + juce::String (atmosphere::attenuationDb (k, tones.hzA), 1)
                    + " dB, at B's " + juce::String (atmosphere::attenuationDb (k, tones.hzB), 1) + " dB"
                    + "  |  filter " + juce::String (irTaps.load()) + " taps, delay "
-                   + juce::String (1000.0 * (irTaps.load() - 1) / 2.0 / juce::jmax (1.0, preparedSampleRate.load()), 1) + " ms");
+                   + juce::String (1000.0 * (irTaps.load() - 1) / 2.0 / juce::jmax (1.0, preparedSampleRate.load()), 1) + " ms"
+                   + (lengthCapped ? "  |  filter length capped: model -3 dB point "
+                                     + juce::String (juce::roundToInt (atmosphere::halfPowerHz (kModel))) + " Hz" : juce::String()));
         lines.add ("  Model: classical absorption (viscosity + heat conduction) from the stored air data. Molecular relaxation"
                    " is not modelled yet, so losses on Earth and Mars are underestimated.");
 
@@ -364,7 +374,14 @@ juce::String EclipticAudioProcessor::describeMapping() const
             lines.add ("  Level: PHYSICAL (impedance only): " + juce::String (atmosphere::impedanceLevelDb (air, earthReferenceAir (database)), 1)
                        + " dB vs the same source on Earth (floor -80 dB).");
         else
-            lines.add ("  Level: MATCHED to the dry sound for fair A/B listening (a design choice, not physics).");
+        {
+            const auto gA = atmosphere::matchedMakeup (k, tones.hzA, state.getRawParameterValue (param::waveformA)->load() >= 0.5f, juce::jmax (1.0, preparedSampleRate.load()));
+            const auto gB = atmosphere::matchedMakeup (k, tones.hzB, state.getRawParameterValue (param::waveformB)->load() >= 0.5f, juce::jmax (1.0, preparedSampleRate.load()));
+            const bool capped = gA >= 15.84 || gB >= 15.84;
+            lines.add ("  Level: MATCHED per voice for fair A/B listening (a design choice, not physics): makeup A +"
+                       + juce::String (juce::Decibels::gainToDecibels (gA), 1) + " dB, B +" + juce::String (juce::Decibels::gainToDecibels (gB), 1) + " dB"
+                       + (capped ? " (capped at +24 dB, so quieter than dry)" : ""));
+        }
     }
     else
     {
@@ -442,10 +459,6 @@ void EclipticAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
 
     maxBlock = juce::jmax (1, samplesPerBlock);
     voices.setSize (2, maxBlock);
-    msDry = msWet = 0.0;
-    airGain.reset (sampleRate, 0.05);
-    airGain.setCurrentAndTargetValue (1.0f);
-    matchWarmup = 0;
     airWasOn = false;
 
     // Hosts may call this on the audio thread. The filter only clears its own history
@@ -544,6 +557,7 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         const auto n = juce::jmin (maxBlock, total - start);
         auto* va = voices.getWritePointer (0);
         auto* vb = voices.getWritePointer (1);
+        const auto fStartA = freqA.getCurrentValue(), fStartB = freqB.getCurrentValue();
 
         for (int i = 0; i < n; ++i)
         {
@@ -562,65 +576,25 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
         if (airOn)
         {
-            // Restart level matching whenever the filter's input history or coefficients change:
-            // until the filter has filled, its output is not representative and the matcher
-            // would see "no wet signal" and boost far too much.
-            if (! airWasOn || airFilter.hasPendingSwap())
-            {
-                matchWarmup = ecliptic::dsp::SwappableFir::kMaxTaps + static_cast<int> (0.05 * currentSampleRate);
-                msDry = msWet = 0.0;
-                if (! airWasOn)
-                    airFilter.reset();
-            }
+            if (! airWasOn)
+                airFilter.reset();      // fresh history: the filtered sound fades in over the filter length
 
-            // Level matching works on the A + B sum, the same signal the mono path used.
-            auto meanSquareOfSum = [va, vb, n]
-            {
-                double acc = 0.0;
-                for (int i = 0; i < n; ++i)
-                {
-                    const auto v = static_cast<double> (va[i]) + vb[i];
-                    acc += v * v;
-                }
-                return acc / n;
-            };
+            // Matched level: each voice's makeup gain is computed from the filter's known
+            // response at that voice's partials (no measuring, so no lag and no overshoot).
+            // Pitch moves between the block's start and target frequency; makeup grows with
+            // pitch, so the lower of the two is used: never louder than the dry voice.
+            const auto fLowA = juce::jmin (fStartA, freqA.getCurrentValue(), freqA.getTargetValue());
+            const auto fLowB = juce::jmin (fStartB, freqB.getCurrentValue(), freqB.getTargetValue());
+            const auto sr = currentSampleRate;
 
-            const auto dry = meanSquareOfSum();
-            airFilter.process (va, vb, n);
-            const auto wet = meanSquareOfSum();
-
-            if (physical)
+            airFilter.process (va, vb, n, [&] (double sigmaSamples, int channel)
             {
-                airGain.setTargetValue (physicalGain);
-            }
-            else if (matchWarmup > 0)
-            {
-                matchWarmup -= n;               // hold the current gain while the filter fills
-            }
-            else
-            {
-                const auto coef = std::exp (-static_cast<double> (n) / (0.3 * currentSampleRate));
-                msDry = coef * msDry + (1.0 - coef) * dry;
-                msWet = coef * msWet + (1.0 - coef) * wet;
-
-                if (msDry > 1.0e-10 && msWet > 1.0e-12)
-                {
-                    // Makeup is capped at +24 dB and its target may rise by at most 24 dB per
-                    // second; it can fall immediately.
-                    constexpr double maxMakeup = 15.85;                       // +24 dB
-                    const auto wanted  = juce::jlimit (1.0, maxMakeup, std::sqrt (msDry / msWet));
-                    const auto ceiling = static_cast<double> (airGain.getTargetValue())
-                                       * std::pow (10.0, 24.0 * n / currentSampleRate / 20.0);
-                    airGain.setTargetValue (static_cast<float> (juce::jmin (wanted, juce::jmax (1.0, ceiling))));
-                }
-            }
-
-            for (int i = 0; i < n; ++i)
-            {
-                const auto g = airGain.getNextValue();
-                va[i] *= g;
-                vb[i] *= g;
-            }
+                if (physical)
+                    return physicalGain;
+                const auto k = atmosphere::kForSigmaSamples (sigmaSamples, sr);
+                return static_cast<float> (channel == 0 ? atmosphere::matchedMakeup (k, fLowA, sawA, sr)
+                                                        : atmosphere::matchedMakeup (k, fLowB, sawB, sr));
+            });
         }
 
         airWasOn = airOn;
