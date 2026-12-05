@@ -25,7 +25,12 @@ namespace
     void check (bool ok, const juce::String& what)
     {
         std::cout << (ok ? "  PASS  " : "  FAIL  ") << what << "\n";
-        if (! ok) ++failures;
+        if (! ok)
+        {
+            ++failures;
+            if (std::getenv ("GITHUB_ACTIONS") != nullptr)   // visible on the run page without opening the log
+                std::cout << "::error title=" << "Stress test" << "::" << what << "\n";
+        }
     }
 
     std::atomic<int> nonFinite { 0 };
@@ -167,6 +172,9 @@ int main (int argc, char* argv[])
     std::cout << "  " << blocks.load() << " blocks, " << prepares.load() << " prepares, " << uiOps << " UI operations\n";
     check (blocks > 1000 && prepares > 5, "audio and message threads ran concurrently");
     const auto preClip = p.takePeakBeforeSafetyClip();
+    if (std::getenv ("GITHUB_ACTIONS") != nullptr)
+        std::cout << "::notice title=Stress test::" << blocks.load() << " blocks, " << prepares.load() << " prepares, "
+                  << uiOps << " UI ops, output peak " << worstPeak.load() << ", peak before clip " << preClip << "\n";
     std::cout << "  output peak " << worstPeak.load() << ", peak before safety clip " << preClip
               << ", blocks that needed the clip " << p.safetyClipCount() << ", non-finite samples " << nonFinite.load() << "\n";
     check (nonFinite == 0 && worstPeak <= 1.0f, "output always finite and within +/-1.0");

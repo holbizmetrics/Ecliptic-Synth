@@ -11,6 +11,7 @@
 #include <juce_events/juce_events.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 
 namespace
@@ -25,7 +26,12 @@ namespace
     void check (bool ok, const juce::String& what)
     {
         std::cout << (ok ? "  PASS  " : "  FAIL  ") << what << "\n";
-        if (! ok) ++failures;
+        if (! ok)
+        {
+            ++failures;
+            if (std::getenv ("GITHUB_ACTIONS") != nullptr)   // visible on the run page without opening the log
+                std::cout << "::error title=" << "Smoke test" << "::" << what << "\n";
+        }
     }
 
     double toneEnergy (const float* x, int n, double hz)
