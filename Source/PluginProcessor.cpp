@@ -605,12 +605,12 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
                 if (msDry > 1.0e-10 && msWet > 1.0e-12)
                 {
-                    // Makeup is capped at +24 dB and may rise by at most 12 dB per second;
-                    // it can fall immediately.
+                    // Makeup is capped at +24 dB and its target may rise by at most 24 dB per
+                    // second; it can fall immediately.
                     constexpr double maxMakeup = 15.85;                       // +24 dB
                     const auto wanted  = juce::jlimit (1.0, maxMakeup, std::sqrt (msDry / msWet));
-                    const auto ceiling = static_cast<double> (airGain.getCurrentValue())
-                                       * std::pow (10.0, 12.0 * n / currentSampleRate / 20.0);
+                    const auto ceiling = static_cast<double> (airGain.getTargetValue())
+                                       * std::pow (10.0, 24.0 * n / currentSampleRate / 20.0);
                     airGain.setTargetValue (static_cast<float> (juce::jmin (wanted, juce::jmax (1.0, ceiling))));
                 }
             }
