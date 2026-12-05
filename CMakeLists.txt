@@ -52,6 +52,7 @@ if(ECLIPTIC_BUILD_PLUGIN)
         PRIVATE
             EclipticData
             juce::juce_audio_utils
+            juce::juce_dsp
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
@@ -74,6 +75,7 @@ if(ECLIPTIC_BUILD_PLUGIN)
         PRIVATE
             EclipticData
             juce::juce_audio_utils
+            juce::juce_dsp
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
@@ -90,7 +92,7 @@ if(ECLIPTIC_BUILD_TESTS)
         GIT_SHALLOW    TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(EclipticTests tests/PitchMathTests.cpp)
+    add_executable(EclipticTests tests/PitchMathTests.cpp tests/AtmosphereTests.cpp)
     target_include_directories(EclipticTests PRIVATE Source)
     target_link_libraries(EclipticTests PRIVATE Catch2::Catch2WithMain)
 

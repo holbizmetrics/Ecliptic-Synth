@@ -9,7 +9,7 @@ namespace
     constexpr int kWidth      = 820;
     constexpr int kMargin     = 16;
     constexpr int kRowHeight  = 28;
-    constexpr int kReadoutH   = 180;
+    constexpr int kReadoutH   = 270;
     constexpr int kLabelWidth = 220;
 }
 
@@ -44,6 +44,10 @@ EclipticAudioProcessorEditor::EclipticAudioProcessorEditor (EclipticAudioProcess
     addSlider (param::levelA);
     addChoice (param::waveformB);
     addSlider (param::levelB);
+    addToggle (param::atmosphereOn);
+    addChoice (param::airOf);
+    addSlider (param::distance);
+    addChoice (param::levelMode);
 
     const auto height = kMargin * 3 + kRowHeight + kReadoutH + static_cast<int> (rows.size()) * kRowHeight + kMargin;
     setSize (kWidth, height);

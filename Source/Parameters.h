@@ -15,4 +15,9 @@ namespace ecliptic::param
     inline constexpr const char* waveformB    = "waveformB";
     inline constexpr const char* levelA       = "levelA";
     inline constexpr const char* levelB       = "levelB";
+
+    inline constexpr const char* atmosphereOn = "atmosphereOn";  // atmosphere stage on/off
+    inline constexpr const char* airOf        = "airOf";         // whose air (bodies with air data)
+    inline constexpr const char* distance     = "distance";      // listener distance in metres
+    inline constexpr const char* levelMode    = "levelMode";     // Matched (A/B), Physical
 } // namespace ecliptic::param

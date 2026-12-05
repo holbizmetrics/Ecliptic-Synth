@@ -15,9 +15,10 @@
                          keyboard transpose ──┤  (last held key, C4 = data pitch)
                                               ▼
                      Voice A ──┐
-                               ├──► Mixer ──► Output        (next: Atmosphere stage before Output)
+                               ├──► Mixer ──► Atmosphere (optional) ──► Output
                      Voice B ──┘
 ```
+
 
 ## Pitch mapping
 
@@ -33,10 +34,15 @@
 Body A and B, shared period source (rotation or orbit), pitch mode, key transpose, octave offset (-4 to +4), master tune (A4 for quantizing), waveform and level per voice.
 **Inclination detune** is a design mapping, not physics: up to 50 cents at 90 deg of orbital tilt (Pluto about 17 deg, Eris about 44 deg). It applies in Playable mode only, because it would corrupt a measured or locked ratio.
 
-### Atmosphere stage — next
-Medium (air, thin air, ground, gas giant, vacuum), surface pressure (log, 0-92 bar), gas mix (absorption and speed of sound), listener distance (more high-frequency loss and delay), Mars dispersion (lows travel slower than highs), wind. Airless bodies switch to a contact (ground) resonator.
-Measured inputs (pressure, gas mix, speed of sound) and designed parts (filter curves, resonator model) are labelled separately.
-**Listening test:** with source, pitch and playback level matched, can you hear what the medium changes? (Not: "Pluto must sound darker than Earth", which assumes the answer and is confounded by loudness.)
+### Atmosphere stage — v0
+Air of (bodies with air data: Earth, Mars, Titan, Pluto), listener distance (0.5-200 m), atmosphere level (Matched to dry, or Physical), on/off.
+
+**v0 models classical absorption only:** alpha(f) = 2 pi^2 f^2 mu_eff / (rho c^3), with rho = p M / (R T) and c measured where known, otherwise from the ideal gas law. Over distance d this is a Gaussian magnitude response exp(-k f^2), built as a linear-phase FIR (a sampled Gaussian, sigma capped at 128 samples) and run through `juce::dsp::Convolution`. The filter is rebuilt on the message thread when the air or distance changes.
+- **Matched level** (default) keeps the RMS equal to the dry signal: a design choice for fair A/B listening.
+- **Physical level** applies 20 log10(rho c / rho_Earth c_Earth), floored at -80 dB.
+- **Not yet:** molecular relaxation (dominant on Earth and Mars, so v0 underestimates their losses), Mars dispersion (two speeds of sound), a ground-contact path for airless worlds.
+- **Verified:** unit tests pin density, speed of sound, the -3 dB points and the FIR response. The smoke test measures the rendered processor against the model: at 10 m in Pluto air, voice A's 2nd harmonic drops 12.9 dB relative to its fundamental (model 12.8). Matched level holds loudness within 0.1 dB.
+- **Listening test:** with source, pitch and playback level matched, can you hear what the medium changes?
 
 ### Light-curve modulators (2) — later
 Measured brightness over one rotation, rate (physical x 2^n or tempo sync), depth, destination via mod matrix.

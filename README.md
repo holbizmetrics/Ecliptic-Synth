@@ -41,6 +41,29 @@ Pluto orbits twice for every three Neptune orbits, a 2:3 resonance. The measured
 
 Switch from raw ratio to lock and you hear the fifth snap into tune. With saw waves, the raw fifth beats at about 2.5 Hz and the beating stops when it locks.
 
+## Atmosphere (v0)
+
+The atmosphere stage plays the sound as heard at a chosen distance in a chosen world's air (Earth, Mars, Titan or Pluto). It models **classical sound absorption**, which comes from viscosity and heat conduction:
+
+```
+alpha(f) = 2 pi^2 f^2 mu_eff / (rho c^3)      rho = p M / (R T)
+```
+
+Over a distance d, the loss in dB grows with f^2 and with d, and it is far larger in thin, cold air. At 10 m:
+
+| Air | -3 dB point | Note |
+| --- | --- | --- |
+| Earth | above 20 kHz | classical loss is inaudible at this distance |
+| Mars | about 4.4 kHz | underestimated: CO2 relaxation not modelled yet |
+| Pluto | about 246 Hz | right around the tones Ecliptic plays |
+
+**Atmosphere level** has two modes:
+
+- **Matched to dry (A/B), the default:** makeup gain keeps the loudness equal, so you hear only what the medium changes.
+- **Physical:** applies the impedance loss relative to the same source on Earth. Pluto's air is about 90 dB quieter, so this mode floors at -80 dB.
+
+**Not modelled yet:** molecular relaxation, which dominates absorption on Earth and Mars at audio frequencies. Also missing: Mars's two speeds of sound, and the contact path through the ground on airless worlds.
+
 ## Measured versus designed
 
 | Mapping | Kind |
@@ -50,6 +73,9 @@ Switch from raw ratio to lock and you hear the fifth snap into tune. With saw wa
 | Resonance lock (3:2) | Idealized from a known resonance |
 | Quantizing (Playable) | Design choice |
 | Inclination detune, up to 50 cents at 90 deg (Playable only) | Design choice: no physical basis |
+| Atmosphere filter shape and -3 dB point | Measured inputs (pressure, temperature, gas), textbook formula; relaxation missing |
+| Atmosphere level, Matched mode | Design choice for fair A/B listening |
+| Atmosphere level, Physical mode | Impedance only, relative to Earth |
 
 ## Status
 
@@ -57,13 +83,39 @@ Switch from raw ratio to lock and you hear the fifth snap into tune. With saw wa
 | --- | --- |
 | 1 | Skeleton, parameters, body database, voice A ✅ |
 | 2 | **v1:** voices A and B, three pitch modes, key transpose, mapping readout, presets ✅ |
-| 3 | Atmosphere stage: pressure and gas-mix filtering, distance, Mars dispersion, ground resonator |
+| 3 | Atmosphere stage: v0 classical absorption with matched or physical level ✅; next: molecular relaxation, Mars dispersion, ground contact |
 | 4 | Orbit-view UI built around the mapping readout |
 | 5 | Light-curve modulators and mod matrix |
 | 6 | Data wavetables and granular engine (plasma-wave recordings), only if v1 earns them |
 | 7 | Ship checks: CPU profiling, pluginval, licence manifest |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Try it in FL Studio (Windows)
+
+Every push builds a Windows VST3 in GitHub Actions. You don't need to compile anything:
+
+1. Open the repository's **Actions** tab, pick the latest green **CI** run, and download the **Ecliptic-VST3-Windows-x64** artifact. You need to be signed in to GitHub.
+2. Unzip it. Copy the `Ecliptic.vst3` folder to `C:\Program Files\Common Files\VST3`.
+3. In FL Studio, open **Options > Manage plugins**, rescan, then add Ecliptic to a channel.
+
+## Listening tests
+
+Three presets set up the comparison. Play the same short phrase through each at roughly matched levels:
+
+| Preset | Question |
+| --- | --- |
+| Test 1: Pluto : Neptune drone (raw ratio) | Does the measured fifth hold your attention? Switch to *Pluto : Neptune (3:2 lock)* and listen for the beating to stop. |
+| Test 2: Haumea : Eris spin (playable) | Is the two-oscillator sound fun to play? |
+| Test 3: Haumea : Eris in Pluto air (10 m) | With loudness matched, can you hear what the medium changes? Toggle **Atmosphere** on and off. |
+
+The real test: does a patch make you play another phrase, or start recording an idea?
+
+The smoke test also renders these comparisons, all at the same RMS level:
+
+```bash
+./build/EclipticSmokeTest_artefacts/Release/EclipticSmokeTest renders
+```
 
 ## Building
 
@@ -79,9 +131,9 @@ cmake -S . -B build-tests -DECLIPTIC_BUILD_PLUGIN=OFF
 cmake --build build-tests
 ctest --test-dir build-tests
 
-# Smoke test: runs the real processor and checks the rendered tones.
-# The optional argument writes a demo WAV (raw ratio, then 3:2 lock).
-./build/EclipticSmokeTest_artefacts/Release/EclipticSmokeTest demo.wav
+# Smoke test: runs the real processor and checks the rendered tones and
+# atmosphere. The optional argument is a folder for the listening-test renders.
+./build/EclipticSmokeTest_artefacts/Release/EclipticSmokeTest renders
 ```
 
 On Linux, JUCE also needs: `libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxi-dev libgl1-mesa-dev`.

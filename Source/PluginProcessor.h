@@ -4,15 +4,18 @@
 #include "PitchMath.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 
 #include <atomic>
 #include <vector>
 
 // v1: two orbital oscillators (voices A and B) with three pitch modes and
-// keyboard transpose. The pair sounds while any MIDI key is held; with key
-// transpose on, the last held key moves both voices (C4 = data pitch).
-// The atmosphere stage comes next (see docs/ARCHITECTURE.md).
-class EclipticAudioProcessor final : public juce::AudioProcessor
+// keyboard transpose, then an optional atmosphere stage (v0: classical sound
+// absorption of a chosen world's air at a listener distance). The pair sounds
+// while any MIDI key is held; with key transpose on, the last held key moves
+// both voices (C4 = data pitch). See docs/ARCHITECTURE.md.
+class EclipticAudioProcessor final : public juce::AudioProcessor,
+                                     private juce::Timer
 {
 public:
     EclipticAudioProcessor();
@@ -52,6 +55,11 @@ public:
     // which octave scaling, what is measured and what is a design choice.
     juce::String describeMapping() const;
 
+    // Rebuilds the atmosphere filter now and makes it active for the next block.
+    // For offline use (tests, rendering) where no message loop runs the timer.
+    // Not for use while the host is calling processBlock().
+    void rebuildAirFilterNow();
+
 private:
     struct Preset
     {
@@ -60,13 +68,20 @@ private:
         const char* bodyB;
         int periodSource;   // 0 rotation, 1 orbit
         int pitchMode;      // ecliptic::pitch::PitchMode
+        bool saw;           // both voices saw (true) or sine (false)
+        const char* airOf;  // nullptr = atmosphere off
+        float distanceM;
     };
 
     static ecliptic::BodyDatabase loadEmbeddedDatabase();
     static const std::vector<Preset>& presets();
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
+    void timerCallback() override;   // rebuilds the atmosphere filter off the audio thread
+
     const ecliptic::Body* bodyFor (const char* paramId) const;
+    const ecliptic::Body* airBody() const;
+    bool atmosphereActive() const;
     std::optional<double> currentLockRatio() const;
     void setParam (const char* id, float plainValue);
 
@@ -80,6 +95,16 @@ private:
     std::atomic<double> transposeSemis { 0.0 };
     juce::SmoothedValue<float> gate;
     juce::SmoothedValue<double, juce::ValueSmoothingTypes::Multiplicative> freqA { 220.0 }, freqB { 330.0 };
+
+    // Atmosphere stage
+    juce::dsp::Convolution airFilter;
+    juce::AudioBuffer<float> mono;
+    int maxBlock { 512 };
+    std::atomic<double> preparedSampleRate { 0.0 };
+    std::atomic<int> irTaps { 1 };
+    juce::String irSignature;               // message thread only
+    double msDry { 0.0 }, msWet { 0.0 };    // smoothed mean squares for level matching
+    juce::SmoothedValue<float> airGain { 1.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EclipticAudioProcessor)
 };

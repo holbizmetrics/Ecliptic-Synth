@@ -1,8 +1,8 @@
-// Headless smoke test: runs the real processor, checks the tones it renders,
-// prints the mapping readout, and writes a demo WAV:
-//   4 s Pluto:Neptune raw ratio (measured, ~5 cents wide fifth)
-//   4 s Pluto:Neptune 3:2 lock (pure fifth)
-// Usage: EclipticSmokeTest [output.wav]
+// Headless smoke test: runs the real processor, checks the tones and the
+// atmosphere stage it renders, prints the mapping readout, and (optionally)
+// writes the listening-test renders, all normalised to the same RMS level.
+//
+// Usage: EclipticSmokeTest [output-directory]
 
 #include "PluginProcessor.h"
 #include "Parameters.h"
@@ -19,13 +19,15 @@ namespace
     constexpr int kBlock = 512;
     int failures = 0;
 
+    // Program indices (see EclipticAudioProcessor::presets()).
+    constexpr int kTest1Drone = 0, kTest2Playable = 1, kTest3PlutoAir = 2, kLock = 3, kPlayablePN = 4, kMarsAir = 5;
+
     void check (bool ok, const juce::String& what)
     {
         std::cout << (ok ? "  PASS  " : "  FAIL  ") << what << "\n";
         if (! ok) ++failures;
     }
 
-    // Goertzel power of one frequency in a mono signal.
     double toneEnergy (const float* x, int n, double hz)
     {
         const auto w = 2.0 * juce::MathConstants<double>::pi * hz / kSampleRate;
@@ -40,53 +42,141 @@ namespace
         return (s1 * s1 + s2 * s2 - c * s1 * s2) / (static_cast<double> (n) * n);
     }
 
+    double rmsDb (const juce::AudioBuffer<float>& b, int from, int to)
+    {
+        double acc = 0.0;
+        for (int i = from; i < to; ++i)
+            acc += static_cast<double> (b.getSample (0, i)) * b.getSample (0, i);
+        return 10.0 * std::log10 (acc / juce::jmax (1, to - from) + 1e-30);
+    }
+
     void setPlain (EclipticAudioProcessor& p, const char* id, float v)
     {
         auto* param = p.getState().getParameter (id);
         param->setValueNotifyingHost (param->convertTo0to1 (v));
     }
 
-    // Renders seconds of audio with one held note; appends to out if given.
-    juce::AudioBuffer<float> render (EclipticAudioProcessor& p, int note, double seconds)
+    void usePreset (EclipticAudioProcessor& p, int index)
     {
-        const auto total = static_cast<int> (seconds * kSampleRate);
-        juce::AudioBuffer<float> result (1, total);
+        p.setCurrentProgram (index);
+        p.rebuildAirFilterNow();   // no message loop runs here, so build the air filter directly
+    }
+
+    struct Note { int key; double seconds; };
+
+    // Plays notes back to back (legato off: each note is released before the next).
+    juce::AudioBuffer<float> render (EclipticAudioProcessor& p, const std::vector<Note>& notes, double tailSeconds = 0.3)
+    {
+        p.prepareToPlay (kSampleRate, kBlock);
+        p.rebuildAirFilterNow();
+
+        double totalSec = tailSeconds;
+        for (const auto& n : notes) totalSec += n.seconds;
+
+        const auto total = static_cast<int> (totalSec * kSampleRate);
+        juce::AudioBuffer<float> out (1, total);
         juce::AudioBuffer<float> block (2, kBlock);
 
-        for (int pos = 0; pos < total; pos += kBlock)
+        // Absolute sample positions of note events.
+        std::vector<std::pair<int, juce::MidiMessage>> events;
+        int pos = 0;
+        for (const auto& n : notes)
         {
-            juce::MidiBuffer midi;
-            if (pos == 0)
-                midi.addEvent (juce::MidiMessage::noteOn (1, note, 0.8f), 0);
-
-            block.clear();
-            p.processBlock (block, midi);
-            result.copyFrom (0, pos, block, 0, 0, juce::jmin (kBlock, total - pos));
+            events.emplace_back (pos, juce::MidiMessage::noteOn (1, n.key, 0.8f));
+            pos += static_cast<int> (n.seconds * kSampleRate);
+            events.emplace_back (pos - 1, juce::MidiMessage::noteOff (1, n.key));
         }
 
-        juce::MidiBuffer off;
-        off.addEvent (juce::MidiMessage::noteOff (1, note), 0);
-        block.clear();
-        p.processBlock (block, off);
-        return result;
+        for (int start = 0; start < total; start += kBlock)
+        {
+            const auto len = juce::jmin (kBlock, total - start);
+            juce::MidiBuffer midi;
+            for (const auto& [at, msg] : events)
+                if (at >= start && at < start + len)
+                    midi.addEvent (msg, at - start);
+
+            block.setSize (2, len, false, false, true);
+            block.clear();
+            p.processBlock (block, midi);
+            out.copyFrom (0, start, block, 0, 0, len);
+        }
+
+        return out;
     }
+
+    juce::AudioBuffer<float> hold (EclipticAudioProcessor& p, int key, double seconds) { return render (p, { { key, seconds } }); }
 
     void expectTones (EclipticAudioProcessor& p, int note, const juce::String& label)
     {
         const auto tones = p.computeTones (note - 60);
-        auto audio = render (p, note, 1.0);
-
-        // Skip the 50 ms fade-in; analyse the steady part.
-        const auto skip = static_cast<int> (0.1 * kSampleRate);
+        auto audio = hold (p, note, 1.0);
+        const auto skip = static_cast<int> (0.2 * kSampleRate);
         const auto* x = audio.getReadPointer (0, skip);
-        const auto n = audio.getNumSamples() - skip;
+        const auto n = static_cast<int> (0.8 * kSampleRate);
 
-        const auto eA = toneEnergy (x, n, tones.hzA);
-        const auto eB = toneEnergy (x, n, tones.hzB);
+        const auto eA = toneEnergy (x, n, tones.hzA), eB = toneEnergy (x, n, tones.hzB);
         const auto eOff = toneEnergy (x, n, tones.hzA * 1.25);
-
         check (eA > 100.0 * eOff && eB > 100.0 * eOff,
                label + ": energy at A " + juce::String (tones.hzA, 2) + " Hz and B " + juce::String (tones.hzB, 2) + " Hz");
+    }
+
+    // dB of the 2nd harmonic of voice A relative to its fundamental (saw waves).
+    double secondHarmonicDb (EclipticAudioProcessor& p)
+    {
+        const auto tones = p.computeTones (0.0);
+        auto audio = hold (p, 60, 1.5);
+        const auto skip = static_cast<int> (0.5 * kSampleRate);
+        const auto* x = audio.getReadPointer (0, skip);
+        const auto n = static_cast<int> (1.0 * kSampleRate);
+        return 10.0 * std::log10 (toneEnergy (x, n, 2.0 * tones.hzA) / toneEnergy (x, n, tones.hzA));
+    }
+
+    double steadyRmsDb (EclipticAudioProcessor& p)
+    {
+        auto audio = hold (p, 60, 2.0);
+        return rmsDb (audio, static_cast<int> (1.0 * kSampleRate), static_cast<int> (2.0 * kSampleRate));
+    }
+
+    void writeWav (const juce::File& file, juce::AudioBuffer<float> audio, double targetRmsDb = -20.0)
+    {
+        // Normalise to a common RMS so the renders compare at matched loudness.
+        const auto current = rmsDb (audio, 0, audio.getNumSamples());
+        audio.applyGain (juce::Decibels::decibelsToGain (static_cast<float> (targetRmsDb - current)));
+        const auto peak = audio.getMagnitude (0, audio.getNumSamples());
+        if (peak > 0.98f)
+            audio.applyGain (0.98f / peak);   // rare: keep it from clipping
+
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream().release());
+        juce::WavAudioFormat wav;
+        auto options = juce::AudioFormatWriterOptions {}.withSampleRate (kSampleRate).withNumChannels (1).withBitsPerSample (16);
+
+        if (auto writer = wav.createWriterFor (stream, options))
+        {
+            writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+            std::cout << "  wrote " << file.getFileName() << "\n";
+        }
+        else
+        {
+            check (false, "could not write " + file.getFileName());
+        }
+    }
+
+    juce::AudioBuffer<float> concat (std::initializer_list<const juce::AudioBuffer<float>*> parts, double gapSeconds)
+    {
+        const auto gap = static_cast<int> (gapSeconds * kSampleRate);
+        int total = 0;
+        for (auto* b : parts) total += b->getNumSamples() + gap;
+
+        juce::AudioBuffer<float> out (1, total);
+        out.clear();
+        int pos = 0;
+        for (auto* b : parts)
+        {
+            out.copyFrom (0, pos, *b, 0, 0, b->getNumSamples());
+            pos += b->getNumSamples() + gap;
+        }
+        return out;
     }
 }
 
@@ -99,68 +189,95 @@ int main (int argc, char* argv[])
     p.setPlayConfigDetails (0, 2, kSampleRate, kBlock);
     p.prepareToPlay (kSampleRate, kBlock);
 
-    std::cout << "Ecliptic smoke test\n";
+    std::cout << "Ecliptic smoke test\n\n-- Pitch --\n";
 
-    // Raw ratio
-    p.setCurrentProgram (0);
-    auto raw = p.computeTones (0.0);
+    usePreset (p, kTest1Drone);
+    const auto raw = p.computeTones (0.0);
     check (std::abs (raw.hzB / raw.hzA - 247.94 / 164.8) < 1e-9, "raw ratio: B/A equals measured Pluto:Neptune ratio");
     expectTones (p, 60, "raw ratio, C4");
-    std::cout << "\n" << p.describeMapping() << "\n\n";
 
-    // Lock
-    p.setCurrentProgram (1);
-    auto locked = p.computeTones (0.0);
+    usePreset (p, kLock);
+    const auto locked = p.computeTones (0.0);
     check (locked.locked && std::abs (locked.hzB / locked.hzA - 1.5) < 1e-9, "3:2 lock: B/A is exactly 1.5");
     check (std::abs (locked.hzA - raw.hzA) < 1e-9, "3:2 lock: A stays on the measured tone");
-    expectTones (p, 60, "3:2 lock, C4");
-    std::cout << "\n" << p.describeMapping() << "\n\n";
+    expectTones (p, 72, "3:2 lock, C5 (key transpose)");
 
-    // Keyboard transpose
-    const auto up = p.computeTones (12.0);
-    check (std::abs (up.hzA - 2.0 * locked.hzA) < 1e-9, "key transpose: C5 doubles both voices");
-    expectTones (p, 72, "3:2 lock, C5");
-
-    // Playable
-    p.setCurrentProgram (2);
+    usePreset (p, kPlayablePN);
     const auto playable = p.computeTones (0.0);
-    check (playable.hzA > playable.hzB, "playable: per-voice shifts put Pluto above Neptune");
-    check (std::abs (playable.hzA / playable.hzB - std::exp2 (5.0 / 12.0)) < 1e-9, "playable: interval is a quantized fourth");
-    expectTones (p, 60, "playable, C4");
+    check (std::abs (playable.hzA / playable.hzB - std::exp2 (5.0 / 12.0)) < 1e-9, "playable: Pluto:Neptune folds to a quantized fourth");
+
+    std::cout << "\n-- Atmosphere --\n";
+
+    usePreset (p, kTest2Playable);
+    const auto h2Dry = secondHarmonicDb (p);
+    const auto rmsDry = steadyRmsDb (p);
+
+    usePreset (p, kTest3PlutoAir);
+    const auto h2Pluto = secondHarmonicDb (p);
+    const auto rmsPluto = steadyRmsDb (p);
     std::cout << "\n" << p.describeMapping() << "\n\n";
 
-    // Demo WAV: raw then lock, saw waves so the mistuned fifth's beating is audible.
+    // Model at 10 m in Pluto air: loss 4.3 dB at 293.7 Hz, 17.0 dB at 587.3 Hz, so the
+    // 2nd harmonic should fall by about 12.8 dB relative to the fundamental.
+    check (h2Pluto - h2Dry < -11.0 && h2Pluto - h2Dry > -15.0,
+           "Pluto air 10 m: 2nd harmonic vs fundamental changes by " + juce::String (h2Pluto - h2Dry, 1) + " dB (model: -12.8)");
+    check (std::abs (rmsPluto - rmsDry) < 1.0,
+           "matched level: on/off loudness differs by " + juce::String (rmsPluto - rmsDry, 2) + " dB");
+
+    setPlain (p, ecliptic::param::levelMode, 1.0f);
+    const auto rmsPhysical = steadyRmsDb (p);
+    check (rmsPhysical - rmsDry < -60.0 && rmsPhysical - rmsDry > -100.0, "physical level (floor -80 dB): Pluto air is " + juce::String (rmsPhysical - rmsDry, 1) + " dB vs dry");
+    setPlain (p, ecliptic::param::levelMode, 0.0f);
+
+    usePreset (p, kMarsAir);
+    {
+        // 8th harmonic of voice A: model loss at 50 m in Mars air is about 4.4 dB more than at the fundamental.
+        const auto tones = p.computeTones (0.0);
+        auto wetAudio = hold (p, 60, 1.5);
+        setPlain (p, ecliptic::param::atmosphereOn, 0.0f);
+        auto dryAudio = hold (p, 60, 1.5);
+        const auto skip = static_cast<int> (0.5 * kSampleRate);
+        const auto n = static_cast<int> (1.0 * kSampleRate);
+        auto ratio = [&] (const juce::AudioBuffer<float>& b)
+        {
+            const auto* x = b.getReadPointer (0, skip);
+            return 10.0 * std::log10 (toneEnergy (x, n, 8.0 * tones.hzA) / toneEnergy (x, n, tones.hzA));
+        };
+        const auto change = ratio (wetAudio) - ratio (dryAudio);
+        check (change < -3.0 && change > -6.0, "Mars air 50 m: 8th harmonic vs fundamental changes by " + juce::String (change, 1) + " dB (model: -4.4)");
+    }
+
+    // Listening-test renders, all at the same RMS.
     if (argc > 1)
     {
-        setPlain (p, ecliptic::param::waveformA, 1.0f);
-        setPlain (p, ecliptic::param::waveformB, 1.0f);
+        std::cout << "\n-- Renders --\n";
+        const juce::File dir (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));
+        dir.createDirectory();
 
-        p.setCurrentProgram (0);
-        auto first = render (p, 60, 4.0);
-        p.setCurrentProgram (1);
-        auto second = render (p, 60, 4.0);
+        const std::vector<Note> phrase { { 60, 0.45 }, { 62, 0.45 }, { 64, 0.45 }, { 67, 0.9 },
+                                         { 65, 0.45 }, { 64, 0.45 }, { 62, 0.45 }, { 60, 1.2 } };
 
-        juce::AudioBuffer<float> demo (1, first.getNumSamples() + second.getNumSamples());
-        demo.copyFrom (0, 0, first, 0, 0, first.getNumSamples());
-        demo.copyFrom (0, first.getNumSamples(), second, 0, 0, second.getNumSamples());
-        demo.applyGain (0.8f / juce::jmax (0.001f, demo.getMagnitude (0, demo.getNumSamples())));
+        usePreset (p, kTest1Drone);
+        auto drone = hold (p, 60, 6.0);
+        writeWav (dir.getChildFile ("test1-pluto-neptune-drone.wav"), drone);
 
-        juce::File file (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));
-        file.deleteFile();
-        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream().release());
-        juce::WavAudioFormat wav;
-        auto options = juce::AudioFormatWriterOptions{}.withSampleRate (kSampleRate)
-                                                       .withNumChannels (1)
-                                                       .withBitsPerSample (16);
-        if (auto writer = wav.createWriterFor (stream, options))
-        {
-            writer->writeFromAudioSampleBuffer (demo, 0, demo.getNumSamples());
-            std::cout << "Wrote " << file.getFullPathName() << "\n";
-        }
-        else
-        {
-            check (false, "could not write demo WAV");
-        }
+        usePreset (p, kTest1Drone);
+        auto rawPart = hold (p, 60, 4.0);
+        usePreset (p, kLock);
+        auto lockPart = hold (p, 60, 4.0);
+        writeWav (dir.getChildFile ("test1b-pluto-neptune-raw-then-lock.wav"), concat ({ &rawPart, &lockPart }, 0.0));
+
+        usePreset (p, kTest2Playable);
+        auto dryPhrase = render (p, phrase);
+        writeWav (dir.getChildFile ("test2-haumea-eris-phrase.wav"), dryPhrase);
+
+        usePreset (p, kTest3PlutoAir);
+        auto plutoPhrase = render (p, phrase);
+        writeWav (dir.getChildFile ("test3-haumea-eris-pluto-air-AB.wav"), concat ({ &dryPhrase, &plutoPhrase }, 0.6));
+
+        usePreset (p, kMarsAir);
+        auto marsPhrase = render (p, phrase);
+        writeWav (dir.getChildFile ("test3b-haumea-eris-mars-air-AB.wav"), concat ({ &dryPhrase, &marsPhrase }, 0.6));
     }
 
     p.releaseResources();

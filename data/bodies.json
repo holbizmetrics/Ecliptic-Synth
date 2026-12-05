@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "Starter values are approximate (general knowledge). Verify each against NASA NSSDCA fact sheets / JPL SSD and fill 'sources' before release.",
+  "note": "Starter values are approximate (general knowledge). Verify each against NASA NSSDCA fact sheets / JPL SSD and fill 'sources' before release. Air fields (temperature, molar mass, heat capacity ratio, mu_eff = 4/3 viscosity + (gamma-1) conductivity / cp) are rough estimates for classical sound absorption.",
   "bodies": [
     {
       "id": "earth",
@@ -20,7 +20,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": 288,
+      "molar_mass_kg_mol": 0.02897,
+      "heat_capacity_ratio": 1.4,
+      "absorption_mu_eff_pa_s": 3.4e-05
     },
     {
       "id": "mars",
@@ -40,7 +44,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": 210,
+      "molar_mass_kg_mol": 0.04334,
+      "heat_capacity_ratio": 1.29,
+      "absorption_mu_eff_pa_s": 1.9e-05
     },
     {
       "id": "jupiter",
@@ -59,7 +67,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": null,
+      "molar_mass_kg_mol": null,
+      "heat_capacity_ratio": null,
+      "absorption_mu_eff_pa_s": null
     },
     {
       "id": "saturn",
@@ -78,7 +90,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": null,
+      "molar_mass_kg_mol": null,
+      "heat_capacity_ratio": null,
+      "absorption_mu_eff_pa_s": null
     },
     {
       "id": "neptune",
@@ -98,7 +114,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": null,
+      "molar_mass_kg_mol": null,
+      "heat_capacity_ratio": null,
+      "absorption_mu_eff_pa_s": null
     },
     {
       "id": "titan",
@@ -117,7 +137,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": 94,
+      "molar_mass_kg_mol": 0.028,
+      "heat_capacity_ratio": 1.4,
+      "absorption_mu_eff_pa_s": 1.2e-05
     },
     {
       "id": "pluto",
@@ -137,7 +161,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": 40,
+      "molar_mass_kg_mol": 0.028,
+      "heat_capacity_ratio": 1.4,
+      "absorption_mu_eff_pa_s": 5.2e-06
     },
     {
       "id": "charon",
@@ -153,7 +181,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": null,
+      "molar_mass_kg_mol": null,
+      "heat_capacity_ratio": null,
+      "absorption_mu_eff_pa_s": null
     },
     {
       "id": "haumea",
@@ -169,7 +201,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": null,
+      "molar_mass_kg_mol": null,
+      "heat_capacity_ratio": null,
+      "absorption_mu_eff_pa_s": null
     },
     {
       "id": "makemake",
@@ -185,7 +221,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": null,
+      "molar_mass_kg_mol": null,
+      "heat_capacity_ratio": null,
+      "absorption_mu_eff_pa_s": null
     },
     {
       "id": "eris",
@@ -201,7 +241,11 @@
       "light_curve_file": null,
       "recordings": [],
       "approximate": true,
-      "sources": []
+      "sources": [],
+      "surface_temperature_k": null,
+      "molar_mass_kg_mol": null,
+      "heat_capacity_ratio": null,
+      "absorption_mu_eff_pa_s": null
     }
   ],
   "resonances": [

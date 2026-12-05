@@ -51,6 +51,10 @@ namespace ecliptic
             b.surfacePressureBar = optionalNumber (item.getProperty ("surface_pressure_bar", {}));
             b.medium             = item.getProperty ("medium", {}).toString();
             b.speedOfSoundMps    = optionalNumber (item.getProperty ("speed_of_sound_mps", {}));
+            b.surfaceTemperatureK = optionalNumber (item.getProperty ("surface_temperature_k", {}));
+            b.molarMassKgMol     = optionalNumber (item.getProperty ("molar_mass_kg_mol", {}));
+            b.heatCapacityRatio  = optionalNumber (item.getProperty ("heat_capacity_ratio", {}));
+            b.absorptionMuEffPaS = optionalNumber (item.getProperty ("absorption_mu_eff_pa_s", {}));
             b.approximate        = static_cast<bool> (item.getProperty ("approximate", true));
 
             if (b.id.isEmpty() || b.name.isEmpty() || b.rotationPeriodS <= 0.0 || b.orbitPeriodS <= 0.0)
@@ -114,6 +118,17 @@ namespace ecliptic
         }
 
         return std::nullopt;
+    }
+
+    juce::StringArray BodyDatabase::namesWithAir() const
+    {
+        juce::StringArray result;
+
+        for (const auto& b : bodyList)
+            if (b.air().has_value())
+                result.add (b.name);
+
+        return result;
     }
 
     juce::StringArray BodyDatabase::names() const

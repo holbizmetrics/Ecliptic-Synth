@@ -18,6 +18,22 @@ namespace
         return juce::String (seconds / 3600.0, 2) + " h";
     }
 
+    juce::String formatPressure (double pa)
+    {
+        if (pa >= 1.0e4) return juce::String (pa / 1.0e5, 2) + " bar";
+        if (pa >= 1.0e3) return juce::String (pa / 1.0e3, 2) + " kPa";
+        return pa < 10.0 ? juce::String (pa, 2) + " Pa" : juce::String (juce::roundToInt (pa)) + " Pa";
+    }
+
+    atmosphere::Air earthReferenceAir (const BodyDatabase& db)
+    {
+        if (const auto* e = db.findById ("earth"))
+            if (auto a = e->air())
+                return *a;
+
+        return { 101325.0, 288.0, 0.02897, 1.40, 3.4e-5, 343.0 };
+    }
+
     // "3:2" for 1.5, or the decimal when no small ratio matches.
     juce::String formatRatio (double r)
     {
@@ -37,6 +53,7 @@ EclipticAudioProcessor::EclipticAudioProcessor()
       database (loadEmbeddedDatabase()),
       state (*this, nullptr, "EclipticState", createParameterLayout())
 {
+    startTimerHz (20);
 }
 
 BodyDatabase EclipticAudioProcessor::loadEmbeddedDatabase()
@@ -54,10 +71,13 @@ BodyDatabase EclipticAudioProcessor::loadEmbeddedDatabase()
 const std::vector<EclipticAudioProcessor::Preset>& EclipticAudioProcessor::presets()
 {
     static const std::vector<Preset> list {
-        { "Pluto : Neptune (raw ratio)",     "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio) },
-        { "Pluto : Neptune (3:2 lock)",      "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock) },
-        { "Pluto : Neptune (playable)",      "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::Playable) },
-        { "Haumea : Eris spin (playable)",   "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable) },
+        // The three listening tests come first.
+        { "Test 1: Pluto : Neptune drone (raw ratio)", "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      true, nullptr, 10.0f },
+        { "Test 2: Haumea : Eris spin (playable)",     "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable),      true, nullptr, 10.0f },
+        { "Test 3: Haumea : Eris in Pluto air (10 m)", "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable),      true, "pluto", 10.0f },
+        { "Pluto : Neptune (3:2 lock)",                "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock), true, nullptr, 10.0f },
+        { "Pluto : Neptune (playable)",                "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::Playable),      true, nullptr, 10.0f },
+        { "Haumea : Eris in Mars air (50 m)",          "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable),      true, "mars",  50.0f },
     };
     return list;
 }
@@ -93,6 +113,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout EclipticAudioProcessor::crea
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::levelB, 1 }, "Level B",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f));
+
+    auto airNames = database.namesWithAir();
+    if (airNames.isEmpty())
+        airNames.add ("None");
+
+    NormalisableRange<float> distanceRange (0.5f, 200.0f, 0.0f);
+    distanceRange.setSkewForCentre (10.0f);
+
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { param::atmosphereOn, 1 }, "Atmosphere", false));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::airOf, 1 }, "Air of", airNames,
+                                                        jmax (0, airNames.indexOf ("Mars"))));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::distance, 1 }, "Listener distance (m)",
+                                                       distanceRange, 10.0f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::levelMode, 1 }, "Atmosphere level",
+                                                        StringArray { "Matched to dry (A/B)", "Physical (impedance)" }, 0));
     return layout;
 }
 
@@ -105,6 +140,65 @@ const Body* EclipticAudioProcessor::bodyFor (const char* paramId) const
     const auto index = juce::jlimit (0, static_cast<int> (bodies.size()) - 1,
                                      static_cast<int> (state.getRawParameterValue (paramId)->load()));
     return &bodies[static_cast<size_t> (index)];
+}
+
+const Body* EclipticAudioProcessor::airBody() const
+{
+    const auto airNames = database.namesWithAir();
+    if (airNames.isEmpty())
+        return nullptr;
+
+    const auto index = juce::jlimit (0, airNames.size() - 1,
+                                     static_cast<int> (state.getRawParameterValue (param::airOf)->load()));
+    for (const auto& b : database.bodies())
+        if (b.name == airNames[index])
+            return &b;
+
+    return nullptr;
+}
+
+bool EclipticAudioProcessor::atmosphereActive() const
+{
+    const auto* body = airBody();
+    return state.getRawParameterValue (param::atmosphereOn)->load() >= 0.5f
+        && body != nullptr && body->air().has_value();
+}
+
+void EclipticAudioProcessor::timerCallback()
+{
+    const auto sr = preparedSampleRate.load();
+    if (sr <= 0.0)
+        return;
+
+    const auto* body = airBody();
+    const auto air = body != nullptr ? body->air() : std::nullopt;
+    const auto d = static_cast<double> (state.getRawParameterValue (param::distance)->load());
+
+    const auto signature = (body != nullptr ? body->id : juce::String ("none")) + "|" + juce::String (d, 3) + "|" + juce::String (sr);
+    if (signature == irSignature)
+        return;
+    irSignature = signature;
+
+    const auto taps = air ? atmosphere::gaussianImpulse (atmosphere::gaussianK (*air, d), sr)
+                          : std::vector<float> { 1.0f };
+
+    juce::AudioBuffer<float> ir (1, static_cast<int> (taps.size()));
+    for (size_t i = 0; i < taps.size(); ++i)
+        ir.setSample (0, static_cast<int> (i), taps[i]);
+
+    irTaps = static_cast<int> (taps.size());
+    airFilter.loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::no,
+                                   juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+}
+
+void EclipticAudioProcessor::rebuildAirFilterNow()
+{
+    irSignature = {};
+    timerCallback();
+
+    const auto sr = preparedSampleRate.load();
+    if (sr > 0.0)
+        airFilter.prepare ({ sr, static_cast<juce::uint32> (maxBlock), 1 });   // activates the new IR now
 }
 
 std::optional<double> EclipticAudioProcessor::currentLockRatio() const
@@ -223,6 +317,42 @@ juce::String EclipticAudioProcessor::describeMapping() const
     if (! tones.inAudibleRange)
         lines.add ("WARNING: these two are too far apart to hear at one shared shift. Try Playable mode.");
 
+    // Atmosphere
+    if (state.getRawParameterValue (param::atmosphereOn)->load() < 0.5f)
+    {
+        lines.add ("ATMOSPHERE: off (dry source).");
+    }
+    else if (const auto* airB = airBody(); airB != nullptr && airB->air())
+    {
+        const auto air = *airB->air();
+        const auto d   = static_cast<double> (state.getRawParameterValue (param::distance)->load());
+        const auto k   = atmosphere::gaussianK (air, d);
+        const bool computedC = air.measuredSpeedOfSound <= 0.0;
+
+        lines.add ("ATMOSPHERE: " + airB->name + " air at " + juce::String (d, 1) + " m  |  p = " + formatPressure (air.pressurePa)
+                   + ", T = " + juce::String (juce::roundToInt (air.temperatureK)) + " K, c = " + juce::String (juce::roundToInt (atmosphere::speedOfSound (air)))
+                   + " m/s" + (computedC ? " (computed)" : " (measured)"));
+
+        const auto fc = atmosphere::halfPowerHz (k);
+        lines.add ("  -3 dB at " + (fc > 20000.0 ? juce::String ("> 20 kHz") : juce::String (juce::roundToInt (fc)) + " Hz")
+                   + "  |  loss at A's pitch " + juce::String (atmosphere::attenuationDb (k, tones.hzA), 1)
+                   + " dB, at B's " + juce::String (atmosphere::attenuationDb (k, tones.hzB), 1) + " dB"
+                   + "  |  filter " + juce::String (irTaps.load()) + " taps, delay "
+                   + juce::String (1000.0 * (irTaps.load() - 1) / 2.0 / juce::jmax (1.0, preparedSampleRate.load()), 1) + " ms");
+        lines.add ("  Model: classical absorption (viscosity + heat conduction) from the stored air data. Molecular relaxation"
+                   " is not modelled yet, so losses on Earth and Mars are underestimated.");
+
+        if (state.getRawParameterValue (param::levelMode)->load() >= 0.5f)
+            lines.add ("  Level: PHYSICAL (impedance only): " + juce::String (atmosphere::impedanceLevelDb (air, earthReferenceAir (database)), 1)
+                       + " dB vs the same source on Earth (floor -80 dB).");
+        else
+            lines.add ("  Level: MATCHED to the dry sound for fair A/B listening (a design choice, not physics).");
+    }
+    else
+    {
+        lines.add ("ATMOSPHERE: on, but no air data for this world, so the sound passes through unchanged.");
+    }
+
     return lines.joinIntoString ("\n");
 }
 
@@ -263,9 +393,20 @@ void EclipticAudioProcessor::setCurrentProgram (int index)
     setParam (param::bodyB, static_cast<float> (indexOfId (p.bodyB)));
     setParam (param::periodSource, static_cast<float> (p.periodSource));
     setParam (param::pitchMode, static_cast<float> (p.pitchMode));
+    setParam (param::waveformA, p.saw ? 1.0f : 0.0f);
+    setParam (param::waveformB, p.saw ? 1.0f : 0.0f);
+    setParam (param::atmosphereOn, p.airOf != nullptr ? 1.0f : 0.0f);
+    setParam (param::distance, p.distanceM);
+
+    if (p.airOf != nullptr)
+    {
+        const auto airNames = database.namesWithAir();
+        if (const auto* b = database.findById (p.airOf))
+            setParam (param::airOf, static_cast<float> (juce::jmax (0, airNames.indexOf (b->name))));
+    }
 }
 
-void EclipticAudioProcessor::prepareToPlay (double sampleRate, int)
+void EclipticAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
     gate.reset (sampleRate, 0.05);
@@ -279,6 +420,15 @@ void EclipticAudioProcessor::prepareToPlay (double sampleRate, int)
     phaseA = phaseB = 0.0;
     heldNotes.clear();
     heldNotes.reserve (128);
+
+    maxBlock = juce::jmax (1, samplesPerBlock);
+    mono.setSize (1, maxBlock);
+    airFilter.prepare ({ sampleRate, static_cast<juce::uint32> (maxBlock), 1 });
+    airFilter.reset();
+    msDry = msWet = 0.0;
+    airGain.reset (sampleRate, 0.05);
+    airGain.setCurrentAndTargetValue (1.0f);
+    preparedSampleRate = sampleRate;   // the timer rebuilds the filter for this rate
 }
 
 bool EclipticAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -334,18 +484,64 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         return saw ? 2.0 * phase - 1.0 : std::sin (juce::MathConstants<double>::twoPi * phase);
     };
 
-    for (int i = 0; i < buffer.getNumSamples(); ++i)
+    const bool airOn = atmosphereActive();
+    const bool physical = state.getRawParameterValue (param::levelMode)->load() >= 0.5f;
+    float physicalGain = 1.0f;
+
+    if (airOn && physical)
     {
-        const auto g = gate.getNextValue();
-        const auto out = static_cast<float> ((osc (phaseA, sawA) * levelA + osc (phaseB, sawB) * levelB) * 0.5 * g);
+        const auto db = atmosphere::impedanceLevelDb (*airBody()->air(), earthReferenceAir (database));
+        physicalGain = juce::Decibels::decibelsToGain (static_cast<float> (juce::jmax (-80.0, db)));   // floor at -80 dB, not silence
+    }
+
+    const auto total = buffer.getNumSamples();
+
+    for (int start = 0; start < total; start += maxBlock)
+    {
+        const auto n = juce::jmin (maxBlock, total - start);
+        auto* m = mono.getWritePointer (0);
+
+        for (int i = 0; i < n; ++i)
+        {
+            const auto g = gate.getNextValue();
+            m[i] = static_cast<float> ((osc (phaseA, sawA) * levelA + osc (phaseB, sawB) * levelB) * 0.5 * g);
+
+            phaseA += freqA.getNextValue() / currentSampleRate;
+            phaseB += freqB.getNextValue() / currentSampleRate;
+            phaseA -= std::floor (phaseA);
+            phaseB -= std::floor (phaseB);
+        }
+
+        if (airOn)
+        {
+            auto meanSquare = [m, n]
+            {
+                double acc = 0.0;
+                for (int i = 0; i < n; ++i)
+                    acc += static_cast<double> (m[i]) * m[i];
+                return acc / n;
+            };
+
+            const auto dry = meanSquare();
+            juce::dsp::AudioBlock<float> block (mono.getArrayOfWritePointers(), 1, static_cast<size_t> (n));
+            airFilter.process (juce::dsp::ProcessContextReplacing<float> (block));
+            const auto wet = meanSquare();
+
+            const auto coef = std::exp (-static_cast<double> (n) / (0.3 * currentSampleRate));
+            msDry = coef * msDry + (1.0 - coef) * dry;
+            msWet = coef * msWet + (1.0 - coef) * wet;
+
+            if (physical)
+                airGain.setTargetValue (physicalGain);
+            else if (msDry > 1.0e-10 && msWet > 1.0e-12)
+                airGain.setTargetValue (static_cast<float> (juce::jmin (100.0, std::sqrt (msDry / msWet))));
+
+            for (int i = 0; i < n; ++i)
+                m[i] *= airGain.getNextValue();
+        }
 
         for (int ch = 0; ch < numCh; ++ch)
-            buffer.setSample (ch, i, out);
-
-        phaseA += freqA.getNextValue() / currentSampleRate;
-        phaseB += freqB.getNextValue() / currentSampleRate;
-        phaseA -= std::floor (phaseA);
-        phaseB -= std::floor (phaseB);
+            buffer.copyFrom (ch, start, mono, 0, 0, n);
     }
 }
 

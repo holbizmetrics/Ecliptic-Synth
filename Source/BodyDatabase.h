@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Atmosphere.h"
+
 #include <juce_core/juce_core.h>
 
 #include <optional>
@@ -18,7 +20,30 @@ namespace ecliptic
         std::optional<double> surfacePressureBar;
         juce::String medium;               // air, thin_air, ground, gas_giant, vacuum
         std::optional<double> speedOfSoundMps;
+        std::optional<double> surfaceTemperatureK;
+        std::optional<double> molarMassKgMol;
+        std::optional<double> heatCapacityRatio;
+        std::optional<double> absorptionMuEffPaS;
         bool approximate { true };
+
+        // Air properties for the atmosphere stage, when the body has enough data.
+        std::optional<atmosphere::Air> air() const
+        {
+            if (! (surfacePressureBar && surfaceTemperatureK && molarMassKgMol && heatCapacityRatio && absorptionMuEffPaS))
+                return std::nullopt;
+
+            atmosphere::Air a;
+            a.pressurePa           = *surfacePressureBar * 1.0e5;
+            a.temperatureK         = *surfaceTemperatureK;
+            a.molarMassKgMol       = *molarMassKgMol;
+            a.heatCapacityRatio    = *heatCapacityRatio;
+            a.muEffPaS             = *absorptionMuEffPaS;
+            a.measuredSpeedOfSound = speedOfSoundMps.value_or (0.0);
+
+            if (! atmosphere::isValid (a))
+                return std::nullopt;
+            return a;
+        }
     };
 
     struct Resonance
@@ -46,6 +71,7 @@ namespace ecliptic
         std::optional<double> lockRatio (const juce::String& idA, const juce::String& idB,
                                          const juce::String& kind) const noexcept;
         juce::StringArray names() const;
+        juce::StringArray namesWithAir() const;
 
     private:
         std::vector<Body> bodyList;
