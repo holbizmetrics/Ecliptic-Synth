@@ -1,0 +1,167 @@
+name: Release
+
+# Push a version tag to publish a release:
+#   git tag v0.1.0 && git push origin v0.1.0
+# A tag with a suffix (v0.2.0-beta.1) is published as a pre-release.
+#
+# Changes to this file on a branch, pull requests and manual runs do a DRY RUN:
+# they build, test and package everything, upload the package as a workflow
+# artifact, and publish nothing.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+    branches-ignore: [main]
+    paths: [".github/workflows/release.yml"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and package (Windows x64)
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            TAG="$GITHUB_REF_NAME"
+            VERSION="${TAG#v}"
+            if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::Tag '$TAG' is not a version like v1.2.3 or v1.2.3-beta.1"
+              exit 1
+            fi
+            PUBLISH=true
+          else
+            TAG=""
+            VERSION="0.0.0-dev.${GITHUB_SHA::7}"
+            PUBLISH=false
+          fi
+          CMAKE_VERSION="${VERSION%%-*}"                       # CMake accepts only numbers
+          if [[ "$VERSION" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "cmake_version=$CMAKE_VERSION"
+            echo "prerelease=$PRERELEASE"
+            echo "publish=$PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $VERSION (CMake $CMAKE_VERSION), pre-release: $PRERELEASE, publish: $PUBLISH"
+
+      - name: Validate body database
+        shell: bash
+        run: python tools/pipeline/validate_bodies.py
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DECLIPTIC_VERSION=${{ steps.version.outputs.cmake_version }}
+
+      - name: Build VST3, Standalone and tests
+        run: cmake --build build --config Release --parallel --target Ecliptic_VST3 Ecliptic_Standalone EclipticTests EclipticSmokeTest
+
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Smoke test (runs the real processor)
+        run: build/EclipticSmokeTest_artefacts/Release/EclipticSmokeTest.exe
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $name    = "Ecliptic-v$version-Windows-x64"
+          $stage   = "stage/$name"
+          New-Item -ItemType Directory -Force -Path $stage, dist | Out-Null
+
+          Copy-Item -Recurse build/Ecliptic_artefacts/Release/VST3/Ecliptic.vst3 "$stage/Ecliptic.vst3"
+          Copy-Item build/Ecliptic_artefacts/Release/Standalone/Ecliptic.exe "$stage/Ecliptic-Standalone.exe"
+          Copy-Item README.md "$stage/README.md"
+
+          @"
+          Ecliptic $version for Windows (64-bit)
+
+          VST3 plugin (FL Studio, Reaper, Ableton Live, ...):
+            1. Copy the folder Ecliptic.vst3 to C:\Program Files\Common Files\VST3
+            2. In your DAW, rescan plugins (FL Studio: Options > Manage plugins > Start scan)
+            3. Add Ecliptic as an instrument. It sounds while you hold a key.
+               Start with the preset "Test 1: Pluto : Neptune drone".
+
+          Standalone:
+            Run Ecliptic-Standalone.exe to try it without a DAW
+            (set your audio and MIDI devices under Options).
+
+          The planetary data is approximate starter data (see README.md).
+          "@ | Set-Content -Encoding utf8 "$stage/INSTALL.txt"
+
+          Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
+          Get-ChildItem dist/*.zip | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: dist
+
+      - name: Write release notes
+        run: |
+          cat > notes.md <<'EOF'
+          ## Install (Windows, 64-bit)
+
+          1. Download **Ecliptic-v${{ needs.build.outputs.version }}-Windows-x64.zip** below and unzip it.
+          2. Copy the **Ecliptic.vst3** folder to `C:\Program Files\Common Files\VST3`.
+          3. Rescan plugins in your DAW (FL Studio: *Options > Manage plugins > Start scan*) and add Ecliptic as an instrument.
+
+          `Ecliptic-Standalone.exe` in the same zip runs without a DAW. `SHA256SUMS.txt` lets you verify the download.
+
+          Built and tested by the release pipeline: unit tests and a smoke test that runs the real processor passed on Windows. The planetary data is approximate starter data.
+
+          EOF
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists: replacing its files"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            FLAGS=()
+            if [[ "$PRERELEASE" == "true" ]]; then FLAGS+=(--prerelease); fi
+            gh release create "$TAG" dist/* \
+              --verify-tag \
+              --title "Ecliptic $TAG" \
+              --notes-file notes.md \
+              --generate-notes \
+              "${FLAGS[@]}"
+          fi

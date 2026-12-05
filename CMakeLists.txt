@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Ecliptic VERSION 0.1.0 LANGUAGES C CXX)
+# The release pipeline passes the version from the git tag (v1.2.3 -> 1.2.3).
+set(ECLIPTIC_VERSION "0.1.0" CACHE STRING "Plugin version, major.minor.patch")
+
+project(Ecliptic VERSION ${ECLIPTIC_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

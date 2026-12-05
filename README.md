@@ -123,6 +123,24 @@ The smoke test also renders these comparisons, all at the same RMS level:
 ./build/EclipticSmokeTest_artefacts/Release/EclipticSmokeTest renders
 ```
 
+## Releases
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`). To publish one:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The pipeline builds the Windows VST3 and a standalone app, runs the unit and smoke tests, and publishes a GitHub Release. The release contains `Ecliptic-v0.1.0-Windows-x64.zip` (VST3, standalone, install notes) and `SHA256SUMS.txt`, plus notes generated from the commits since the last release.
+
+- A tag with a suffix, such as `v0.2.0-beta.1`, is published as a **pre-release**.
+- The plugin's version number comes from the tag.
+- Re-running the pipeline for an existing tag replaces the release files.
+- Any change to the workflow file, any pull request touching it, and manual runs do a **dry run**: everything is built, tested and packaged as a workflow artifact, and nothing is published.
+
+Tag a commit that contains the workflow, normally on `main` after merging.
+
 ## Building
 
 Requirements: CMake 3.22+ and a C++20 compiler. JUCE 9.0.6 and Catch2 3.9.1 are fetched automatically.
