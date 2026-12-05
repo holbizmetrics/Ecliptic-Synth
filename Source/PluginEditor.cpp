@@ -37,6 +37,7 @@ EclipticAudioProcessorEditor::EclipticAudioProcessorEditor (EclipticAudioProcess
     addChoice (param::periodSource);
     addChoice (param::pitchMode);
     addToggle (param::keyTranspose);
+    addChoice (param::keysPlay);
     addSlider (param::octaveOffset);
     addToggle (param::inclination);
     addSlider (param::masterTune);
@@ -44,6 +45,7 @@ EclipticAudioProcessorEditor::EclipticAudioProcessorEditor (EclipticAudioProcess
     addSlider (param::levelA);
     addChoice (param::waveformB);
     addSlider (param::levelB);
+    addSlider (param::stereoSpread);
     addToggle (param::atmosphereOn);
     addChoice (param::airOf);
     addSlider (param::distance);

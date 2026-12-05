@@ -27,7 +27,12 @@ That distinction is built into the three pitch modes.
 | **Raw ratio** | One shared octave shift (the lower voice lands in 200-400 Hz), no quantizing | The measured ratio, exactly |
 | **Resonance lock** | Like raw ratio, but voice B snaps to the idealized resonance (for example 3:2); A stays measured | The idealized interval |
 
-With **key transpose** on, the last held key moves both voices together and keeps their ratio. C4 plays the data pitch.
+With **key transpose** on, the last held key moves the voices, and C4 plays the data pitch. **Keys play** sets what moves:
+
+- **Both voices (parallel):** the pair moves together and keeps its ratio. Every key plays the same interval.
+- **A only, B holds:** B drones on its data pitch while the keys play A against it, so the intervals change as you play.
+
+**Stereo spread** places A to the left and B to the right (constant-power pan), so the two worlds stay distinct instead of fusing into one tone. The saw is band-limited (PolyBLEP), so its brightness comes from real harmonics rather than aliasing.
 
 ### The first demo: Pluto : Neptune
 
@@ -105,8 +110,9 @@ Three presets set up the comparison. Play the same short phrase through each at 
 
 | Preset | Question |
 | --- | --- |
-| Test 1: Pluto : Neptune drone (raw ratio) | Does the measured fifth hold your attention? Switch to *Pluto : Neptune (3:2 lock)* and listen for the beating to stop. |
+| Test 1: Pluto : Neptune drone (raw ratio) | Does the drone hold your attention? (First listening: the 5-cent snap to the 3:2 lock is not audible as a change, so it is not the hook.) |
 | Test 2: Haumea : Eris spin (playable) | Is the two-oscillator sound fun to play? |
+| Test 2b: Haumea plays, Eris holds | Do changing intervals against a held world make you play on? |
 | Test 3: Haumea : Eris in Pluto air (10 m) | With loudness matched, can you hear what the medium changes? Toggle **Atmosphere** on and off. |
 
 The real test: does a patch make you play another phrase, or start recording an idea?

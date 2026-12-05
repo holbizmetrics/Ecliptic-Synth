@@ -92,7 +92,7 @@ if(ECLIPTIC_BUILD_TESTS)
         GIT_SHALLOW    TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(EclipticTests tests/PitchMathTests.cpp tests/AtmosphereTests.cpp)
+    add_executable(EclipticTests tests/PitchMathTests.cpp tests/AtmosphereTests.cpp tests/OscillatorTests.cpp)
     target_include_directories(EclipticTests PRIVATE Source)
     target_link_libraries(EclipticTests PRIVATE Catch2::Catch2WithMain)
 

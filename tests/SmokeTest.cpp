@@ -20,7 +20,7 @@ namespace
     int failures = 0;
 
     // Program indices (see EclipticAudioProcessor::presets()).
-    constexpr int kTest1Drone = 0, kTest2Playable = 1, kTest3PlutoAir = 2, kLock = 3, kPlayablePN = 4, kMarsAir = 5;
+    constexpr int kTest1Drone = 0, kTest2Playable = 1, kTest2bHold = 2, kTest3PlutoAir = 3, kLock = 4, kPlayablePN = 5, kMarsAir = 6;
 
     void check (bool ok, const juce::String& what)
     {
@@ -74,7 +74,7 @@ namespace
         for (const auto& n : notes) totalSec += n.seconds;
 
         const auto total = static_cast<int> (totalSec * kSampleRate);
-        juce::AudioBuffer<float> out (1, total);
+        juce::AudioBuffer<float> out (2, total);
         juce::AudioBuffer<float> block (2, kBlock);
 
         // Absolute sample positions of note events.
@@ -99,12 +99,24 @@ namespace
             block.clear();
             p.processBlock (block, midi);
             out.copyFrom (0, start, block, 0, 0, len);
+            out.copyFrom (1, start, block, 1, 0, len);
         }
 
         return out;
     }
 
-    juce::AudioBuffer<float> hold (EclipticAudioProcessor& p, int key, double seconds) { return render (p, { { key, seconds } }); }
+    // Mono mixdown (L + R) / 2 for analysis; renders stay stereo for listening.
+    juce::AudioBuffer<float> mixdown (const juce::AudioBuffer<float>& stereo)
+    {
+        juce::AudioBuffer<float> m (1, stereo.getNumSamples());
+        m.clear();
+        m.addFrom (0, 0, stereo, 0, 0, stereo.getNumSamples(), 0.5f);
+        m.addFrom (0, 0, stereo, 1, 0, stereo.getNumSamples(), 0.5f);
+        return m;
+    }
+
+    juce::AudioBuffer<float> holdStereo (EclipticAudioProcessor& p, int key, double seconds) { return render (p, { { key, seconds } }); }
+    juce::AudioBuffer<float> hold (EclipticAudioProcessor& p, int key, double seconds) { return mixdown (holdStereo (p, key, seconds)); }
 
     void expectTones (EclipticAudioProcessor& p, int note, const juce::String& label)
     {
@@ -139,17 +151,17 @@ namespace
 
     void writeWav (const juce::File& file, juce::AudioBuffer<float> audio, double targetRmsDb = -20.0)
     {
-        // Normalise to a common RMS so the renders compare at matched loudness.
-        const auto current = rmsDb (audio, 0, audio.getNumSamples());
+        // Normalise to a common RMS (of the mono mixdown) so the renders compare at matched loudness.
+        const auto current = rmsDb (mixdown (audio), 0, audio.getNumSamples());
         audio.applyGain (juce::Decibels::decibelsToGain (static_cast<float> (targetRmsDb - current)));
-        const auto peak = audio.getMagnitude (0, audio.getNumSamples());
+        const auto peak = audio.getMagnitude (0, audio.getNumSamples());   // all channels
         if (peak > 0.98f)
             audio.applyGain (0.98f / peak);   // rare: keep it from clipping
 
         file.deleteFile();
         std::unique_ptr<juce::OutputStream> stream (file.createOutputStream().release());
         juce::WavAudioFormat wav;
-        auto options = juce::AudioFormatWriterOptions {}.withSampleRate (kSampleRate).withNumChannels (1).withBitsPerSample (16);
+        auto options = juce::AudioFormatWriterOptions {}.withSampleRate (kSampleRate).withNumChannels (2).withBitsPerSample (16);
 
         if (auto writer = wav.createWriterFor (stream, options))
         {
@@ -168,12 +180,13 @@ namespace
         int total = 0;
         for (auto* b : parts) total += b->getNumSamples() + gap;
 
-        juce::AudioBuffer<float> out (1, total);
+        juce::AudioBuffer<float> out (2, total);
         out.clear();
         int pos = 0;
         for (auto* b : parts)
         {
             out.copyFrom (0, pos, *b, 0, 0, b->getNumSamples());
+            out.copyFrom (1, pos, *b, 1, 0, b->getNumSamples());
             pos += b->getNumSamples() + gap;
         }
         return out;
@@ -205,6 +218,23 @@ int main (int argc, char* argv[])
     usePreset (p, kPlayablePN);
     const auto playable = p.computeTones (0.0);
     check (std::abs (playable.hzA / playable.hzB - std::exp2 (5.0 / 12.0)) < 1e-9, "playable: Pluto:Neptune folds to a quantized fourth");
+
+    std::cout << "\n-- Hold mode and stereo --\n";
+
+    usePreset (p, kTest2bHold);
+    {
+        const auto at0 = p.computeTones (0.0), up = p.computeTones (7.0);
+        check (std::abs (up.hzB - at0.hzB) < 1e-9 && std::abs (up.hzA / at0.hzA - std::exp2 (7.0 / 12.0)) < 1e-9,
+               "B holds: keys move A by a fifth, B stays on " + juce::String (at0.hzB, 2) + " Hz");
+
+        auto st = holdStereo (p, 67, 1.0);
+        const auto skip = static_cast<int> (0.2 * kSampleRate);
+        const auto n = static_cast<int> (0.8 * kSampleRate);
+        const auto aL = toneEnergy (st.getReadPointer (0, skip), n, up.hzA), aR = toneEnergy (st.getReadPointer (1, skip), n, up.hzA);
+        const auto bL = toneEnergy (st.getReadPointer (0, skip), n, up.hzB), bR = toneEnergy (st.getReadPointer (1, skip), n, up.hzB);
+        const auto aSide = 10.0 * std::log10 (aL / aR), bSide = 10.0 * std::log10 (bR / bL);
+        check (aSide > 6.0 && bSide > 6.0, "spread 0.6: A sits " + juce::String (aSide, 1) + " dB left, B " + juce::String (bSide, 1) + " dB right");
+    }
 
     std::cout << "\n-- Atmosphere --\n";
 
@@ -258,18 +288,22 @@ int main (int argc, char* argv[])
                                          { 65, 0.45 }, { 64, 0.45 }, { 62, 0.45 }, { 60, 1.2 } };
 
         usePreset (p, kTest1Drone);
-        auto drone = hold (p, 60, 6.0);
+        auto drone = holdStereo (p, 60, 6.0);
         writeWav (dir.getChildFile ("test1-pluto-neptune-drone.wav"), drone);
 
         usePreset (p, kTest1Drone);
-        auto rawPart = hold (p, 60, 4.0);
+        auto rawPart = holdStereo (p, 60, 4.0);
         usePreset (p, kLock);
-        auto lockPart = hold (p, 60, 4.0);
+        auto lockPart = holdStereo (p, 60, 4.0);
         writeWav (dir.getChildFile ("test1b-pluto-neptune-raw-then-lock.wav"), concat ({ &rawPart, &lockPart }, 0.0));
 
         usePreset (p, kTest2Playable);
         auto dryPhrase = render (p, phrase);
         writeWav (dir.getChildFile ("test2-haumea-eris-phrase.wav"), dryPhrase);
+
+        usePreset (p, kTest2bHold);
+        auto holdPhrase = render (p, phrase);
+        writeWav (dir.getChildFile ("test2b-haumea-plays-eris-holds.wav"), holdPhrase);
 
         usePreset (p, kTest3PlutoAir);
         auto plutoPhrase = render (p, phrase);

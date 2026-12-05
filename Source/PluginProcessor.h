@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BodyDatabase.h"
+#include "Oscillator.h"
 #include "PitchMath.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -49,6 +50,7 @@ public:
     juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
 
     // Current pair tones from parameters and data (transpose given in semitones).
+    // In "A only, B holds" mode, B ignores the transpose and stays on its data pitch.
     ecliptic::pitch::PairTones computeTones (double transposeSemitones) const;
 
     // Human-readable account of how the current tones are derived: which periods,
@@ -71,6 +73,7 @@ private:
         bool saw;           // both voices saw (true) or sine (false)
         const char* airOf;  // nullptr = atmosphere off
         float distanceM;
+        bool bHolds = false; // keys move A only; B drones on its data pitch
     };
 
     static ecliptic::BodyDatabase loadEmbeddedDatabase();
@@ -98,7 +101,7 @@ private:
 
     // Atmosphere stage
     juce::dsp::Convolution airFilter;
-    juce::AudioBuffer<float> mono;
+    juce::AudioBuffer<float> voices;        // channel 0 = voice A, channel 1 = voice B (before panning)
     int maxBlock { 512 };
     std::atomic<double> preparedSampleRate { 0.0 };
     std::atomic<int> irTaps { 1 };

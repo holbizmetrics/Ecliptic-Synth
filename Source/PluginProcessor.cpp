@@ -74,6 +74,7 @@ const std::vector<EclipticAudioProcessor::Preset>& EclipticAudioProcessor::prese
         // The three listening tests come first.
         { "Test 1: Pluto : Neptune drone (raw ratio)", "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      true, nullptr, 10.0f },
         { "Test 2: Haumea : Eris spin (playable)",     "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable),      true, nullptr, 10.0f },
+        { "Test 2b: Haumea plays, Eris holds",         "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable),      true, nullptr, 10.0f, true },
         { "Test 3: Haumea : Eris in Pluto air (10 m)", "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable),      true, "pluto", 10.0f },
         { "Pluto : Neptune (3:2 lock)",                "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock), true, nullptr, 10.0f },
         { "Pluto : Neptune (playable)",                "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::Playable),      true, nullptr, 10.0f },
@@ -113,6 +114,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout EclipticAudioProcessor::crea
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::levelB, 1 }, "Level B",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::keysPlay, 1 }, "Keys play",
+                                                        StringArray { "Both voices (parallel)", "A only, B holds" }, 0));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::stereoSpread, 1 }, "Stereo spread (A left, B right)",
+                                                       NormalisableRange<float> (0.0f, 1.0f), 0.6f));
 
     auto airNames = database.namesWithAir();
     if (airNames.isEmpty())
@@ -198,7 +203,7 @@ void EclipticAudioProcessor::rebuildAirFilterNow()
 
     const auto sr = preparedSampleRate.load();
     if (sr > 0.0)
-        airFilter.prepare ({ sr, static_cast<juce::uint32> (maxBlock), 1 });   // activates the new IR now
+        airFilter.prepare ({ sr, static_cast<juce::uint32> (maxBlock), 2 });   // activates the new IR now
 }
 
 std::optional<double> EclipticAudioProcessor::currentLockRatio() const
@@ -232,6 +237,14 @@ pitch::PairTones EclipticAudioProcessor::computeTones (double transposeSemitones
                           + 12.0 * state.getRawParameterValue (param::octaveOffset)->load();
 
     auto tones = pitch::computePair (in);
+
+    // "A only, B holds": B stays on its data pitch (octave offset still applies) while keys move A.
+    if (state.getRawParameterValue (param::keysPlay)->load() >= 0.5f)
+    {
+        auto held = in;
+        held.transposeSemitones = 12.0 * state.getRawParameterValue (param::octaveOffset)->load();
+        tones.hzB = pitch::computePair (held).hzB;
+    }
 
     // Inclination detune is a design mapping. It would corrupt a measured or locked
     // ratio, so it only applies in Playable mode.
@@ -301,7 +314,9 @@ juce::String EclipticAudioProcessor::describeMapping() const
 
     lines.add (voiceLine ("A", *a, periodA, tones.octavesA, tones.shiftedA, tones.hzA, false));
     lines.add (voiceLine ("B", *b, periodB, tones.octavesB, tones.shiftedB, tones.hzB, true));
-    lines.add ("Final pitch is at C4 (key transpose moves it with the keyboard).");
+    lines.add (state.getRawParameterValue (param::keysPlay)->load() >= 0.5f
+                   ? "Final pitch is at C4. Keys move A; B holds its data pitch as a drone."
+                   : "Final pitch is at C4. Keys move both voices together (parallel interval).");
 
     const auto measured = periodA / periodB;   // f_B / f_A
     juce::String ratioLine = "B/A heard " + juce::String (tones.hzB / tones.hzA, 4)
@@ -397,6 +412,7 @@ void EclipticAudioProcessor::setCurrentProgram (int index)
     setParam (param::waveformB, p.saw ? 1.0f : 0.0f);
     setParam (param::atmosphereOn, p.airOf != nullptr ? 1.0f : 0.0f);
     setParam (param::distance, p.distanceM);
+    setParam (param::keysPlay, p.bHolds ? 1.0f : 0.0f);
 
     if (p.airOf != nullptr)
     {
@@ -422,8 +438,8 @@ void EclipticAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     heldNotes.reserve (128);
 
     maxBlock = juce::jmax (1, samplesPerBlock);
-    mono.setSize (1, maxBlock);
-    airFilter.prepare ({ sampleRate, static_cast<juce::uint32> (maxBlock), 1 });
+    voices.setSize (2, maxBlock);
+    airFilter.prepare ({ sampleRate, static_cast<juce::uint32> (maxBlock), 2 });
     airFilter.reset();
     msDry = msWet = 0.0;
     airGain.reset (sampleRate, 0.05);
@@ -479,10 +495,17 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const bool sawB   = state.getRawParameterValue (param::waveformB)->load() >= 0.5f;
     const auto numCh  = buffer.getNumChannels();
 
-    auto osc = [] (double phase, bool saw)
+    auto osc = [] (double phase, double dt, bool saw)
     {
-        return saw ? 2.0 * phase - 1.0 : std::sin (juce::MathConstants<double>::twoPi * phase);
+        return saw ? osc::blepSaw (phase, dt) : osc::sine (phase);
     };
+
+    // Constant-power pan: spread 0 puts both voices in the centre, 1 puts A hard left and B hard right.
+    const auto spread = static_cast<double> (state.getRawParameterValue (param::stereoSpread)->load());
+    const auto angleA = juce::MathConstants<double>::halfPi * 0.5 * (1.0 - spread);   // 0 = left, pi/2 = right
+    const auto angleB = juce::MathConstants<double>::halfPi * 0.5 * (1.0 + spread);
+    const float gainAL = static_cast<float> (std::cos (angleA)), gainAR = static_cast<float> (std::sin (angleA));
+    const float gainBL = static_cast<float> (std::cos (angleB)), gainBR = static_cast<float> (std::sin (angleB));
 
     const bool airOn = atmosphereActive();
     const bool physical = state.getRawParameterValue (param::levelMode)->load() >= 0.5f;
@@ -499,33 +522,42 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     for (int start = 0; start < total; start += maxBlock)
     {
         const auto n = juce::jmin (maxBlock, total - start);
-        auto* m = mono.getWritePointer (0);
+        auto* va = voices.getWritePointer (0);
+        auto* vb = voices.getWritePointer (1);
 
         for (int i = 0; i < n; ++i)
         {
-            const auto g = gate.getNextValue();
-            m[i] = static_cast<float> ((osc (phaseA, sawA) * levelA + osc (phaseB, sawB) * levelB) * 0.5 * g);
+            const auto g  = static_cast<double> (gate.getNextValue());
+            const auto fa = freqA.getNextValue(), fb = freqB.getNextValue();
+            const auto dtA = fa / currentSampleRate, dtB = fb / currentSampleRate;
 
-            phaseA += freqA.getNextValue() / currentSampleRate;
-            phaseB += freqB.getNextValue() / currentSampleRate;
+            va[i] = static_cast<float> (osc (phaseA, dtA, sawA) * levelA * 0.5 * g);
+            vb[i] = static_cast<float> (osc (phaseB, dtB, sawB) * levelB * 0.5 * g);
+
+            phaseA += dtA;
+            phaseB += dtB;
             phaseA -= std::floor (phaseA);
             phaseB -= std::floor (phaseB);
         }
 
         if (airOn)
         {
-            auto meanSquare = [m, n]
+            // Level matching works on the A + B sum, the same signal the mono path used.
+            auto meanSquareOfSum = [va, vb, n]
             {
                 double acc = 0.0;
                 for (int i = 0; i < n; ++i)
-                    acc += static_cast<double> (m[i]) * m[i];
+                {
+                    const auto v = static_cast<double> (va[i]) + vb[i];
+                    acc += v * v;
+                }
                 return acc / n;
             };
 
-            const auto dry = meanSquare();
-            juce::dsp::AudioBlock<float> block (mono.getArrayOfWritePointers(), 1, static_cast<size_t> (n));
+            const auto dry = meanSquareOfSum();
+            juce::dsp::AudioBlock<float> block (voices.getArrayOfWritePointers(), 2, static_cast<size_t> (n));
             airFilter.process (juce::dsp::ProcessContextReplacing<float> (block));
-            const auto wet = meanSquare();
+            const auto wet = meanSquareOfSum();
 
             const auto coef = std::exp (-static_cast<double> (n) / (0.3 * currentSampleRate));
             msDry = coef * msDry + (1.0 - coef) * dry;
@@ -537,11 +569,31 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
                 airGain.setTargetValue (static_cast<float> (juce::jmin (100.0, std::sqrt (msDry / msWet))));
 
             for (int i = 0; i < n; ++i)
-                m[i] *= airGain.getNextValue();
+            {
+                const auto g = airGain.getNextValue();
+                va[i] *= g;
+                vb[i] *= g;
+            }
         }
 
-        for (int ch = 0; ch < numCh; ++ch)
-            buffer.copyFrom (ch, start, mono, 0, 0, n);
+        if (numCh >= 2)
+        {
+            auto* left  = buffer.getWritePointer (0, start);
+            auto* right = buffer.getWritePointer (1, start);
+            for (int i = 0; i < n; ++i)
+            {
+                left[i]  = gainAL * va[i] + gainBL * vb[i];
+                right[i] = gainAR * va[i] + gainBR * vb[i];
+            }
+            for (int ch = 2; ch < numCh; ++ch)
+                buffer.clear (ch, start, n);
+        }
+        else if (numCh == 1)
+        {
+            auto* out = buffer.getWritePointer (0, start);
+            for (int i = 0; i < n; ++i)
+                out[i] = va[i] + vb[i];
+        }
     }
 }
 
