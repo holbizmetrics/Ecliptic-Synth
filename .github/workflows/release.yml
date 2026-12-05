@@ -65,7 +65,7 @@ jobs:
         run: python tools/pipeline/validate_bodies.py
 
       - name: Configure
-        run: cmake -S . -B build -A x64 -DECLIPTIC_VERSION=${{ steps.version.outputs.cmake_version }}
+        run: cmake -S . -B build -A x64 "-DECLIPTIC_VERSION=${{ steps.version.outputs.cmake_version }}"   # quoted: PowerShell splits unquoted -DX=1.2.3 at the dot
 
       - name: Build VST3, Standalone and tests
         run: cmake --build build --config Release --parallel --target Ecliptic_VST3 Ecliptic_Standalone EclipticTests EclipticSmokeTest
