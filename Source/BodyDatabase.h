@@ -24,6 +24,9 @@ namespace ecliptic
         std::optional<double> molarMassKgMol;
         std::optional<double> heatCapacityRatio;
         std::optional<double> absorptionMuEffPaS;
+        juce::String kind;                 // planet, dwarf_planet, moon
+        std::optional<double> eccentricity;
+        std::optional<double> radiusKm;
         bool approximate { true };
 
         // Air properties for the atmosphere stage, when the body has enough data.
@@ -53,6 +56,13 @@ namespace ecliptic
         int denominator { 1 };
     };
 
+    struct ResonanceChain
+    {
+        juce::String system;
+        juce::StringArray bodies;
+        std::vector<int> periodMultiples;
+    };
+
     class BodyDatabase
     {
     public:
@@ -62,6 +72,13 @@ namespace ecliptic
 
         const std::vector<Body>& bodies() const noexcept { return bodyList; }
         const std::vector<Resonance>& resonances() const noexcept { return resonanceList; }
+        const std::vector<ResonanceChain>& chains() const noexcept { return chainList; }
+
+        // Moons whose parent is the given body, in database order.
+        std::vector<const Body*> moonsOf (const juce::String& parentId) const;
+
+        // Period multiple of a body in a resonance chain of its system, 0 if none.
+        int chainMultiple (const juce::String& bodyId) const noexcept;
 
         const Body* findById (const juce::String& id) const noexcept;
 
@@ -76,5 +93,6 @@ namespace ecliptic
     private:
         std::vector<Body> bodyList;
         std::vector<Resonance> resonanceList;
+        std::vector<ResonanceChain> chainList;
     };
 } // namespace ecliptic

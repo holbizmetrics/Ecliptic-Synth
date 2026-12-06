@@ -15,6 +15,9 @@ namespace ecliptic::param
     inline constexpr const char* waveformB    = "waveformB";
     inline constexpr const char* levelA       = "levelA";
     inline constexpr const char* levelB       = "levelB";
+    inline constexpr const char* sourceA      = "sourceA";       // Single tone, Moon system
+    inline constexpr const char* sourceB      = "sourceB";
+    inline constexpr const char* moonWeights  = "moonWeights";   // Equal, By size
     inline constexpr const char* keysPlay     = "keysPlay";      // Both voices (parallel), A only (B holds)
     inline constexpr const char* stereoSpread = "stereoSpread";  // 0 = both centred, 1 = A hard left, B hard right
 

@@ -57,6 +57,22 @@ EclipticAudioProcessor::EclipticAudioProcessor()
         if (b.air().has_value())
             airBodies.push_back (&b);
 
+    // Each body's moon system, prepared once so the audio thread only copies it.
+    for (const auto& b : database.bodies())
+    {
+        spectrum::Input in;
+        auto moons = database.moonsOf (b.id);
+        if (moons.size() > static_cast<size_t> (spectrum::kMaxPartials))
+            moons.resize (static_cast<size_t> (spectrum::kMaxPartials));
+
+        for (size_t i = 0; i < moons.size(); ++i)
+            in.moons[i] = spectrum::Moon { moons[i]->orbitPeriodS, moons[i]->radiusKm.value_or (1.0),
+                                           database.chainMultiple (moons[i]->id), static_cast<int> (i) };
+        in.count = static_cast<int> (moons.size());
+        systemInputs.push_back (in);
+        systemMoons.push_back (std::move (moons));
+    }
+
     startTimerHz (20);
 }
 
@@ -83,6 +99,14 @@ const std::vector<EclipticAudioProcessor::Preset>& EclipticAudioProcessor::prese
         { "Pluto : Neptune (3:2 lock)",                "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock), true, nullptr, 10.0f },
         { "Pluto : Neptune (playable)",                "pluto",  "neptune", 1, static_cast<int> (pitch::PitchMode::Playable),      true, nullptr, 10.0f },
         { "Haumea : Eris in Mars air (50 m)",          "haumea", "eris",    0, static_cast<int> (pitch::PitchMode::Playable),      true, "mars",  50.0f },
+
+        // Moon systems: each moon's orbital frequency is one partial of voice A.
+        { "Moons: Pluto system (measured)",            "pluto",   "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      false, nullptr, 10.0f, false, 1, 0, 0, 0.7f, 0.0f },
+        { "Moons: Pluto system (resonance lock)",      "pluto",   "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock), false, nullptr, 10.0f, false, 1, 0, 0, 0.7f, 0.0f },
+        { "Moons: Pluto chord over Neptune drone",     "pluto",   "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock), false, nullptr, 10.0f, true,  1, 0, 0, 0.6f, 0.3f },
+        { "Moons: Jupiter, Galilean moons",            "jupiter", "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      false, nullptr, 10.0f, false, 1, 0, 0, 0.7f, 0.0f },
+        { "Moons: Uranus",                             "uranus",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      false, nullptr, 10.0f, false, 1, 0, 0, 0.7f, 0.0f },
+        { "Moons: Saturn, by size",                    "saturn",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      false, nullptr, 10.0f, false, 1, 0, 1, 0.7f, 0.0f },
     };
     return list;
 }
@@ -118,6 +142,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout EclipticAudioProcessor::crea
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::levelB, 1 }, "Level B",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::sourceA, 1 }, "Voice A plays",
+                                                        StringArray { "Single tone (spin/orbit)", "Moon system (body A's moons)" }, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::sourceB, 1 }, "Voice B plays",
+                                                        StringArray { "Single tone (spin/orbit)", "Moon system (body B's moons)" }, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::moonWeights, 1 }, "Moon loudness",
+                                                        StringArray { "Equal (design)", "By size (radius)" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::keysPlay, 1 }, "Keys play",
                                                         StringArray { "Both voices (parallel)", "A only, B holds" }, 0));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::stereoSpread, 1 }, "Stereo spread (A left, B right)",
@@ -266,6 +296,54 @@ pitch::PairTones EclipticAudioProcessor::computeTones (double transposeSemitones
     return tones;
 }
 
+EclipticAudioProcessor::VoiceShape EclipticAudioProcessor::computeVoiceShape (int voice, double transposeSemitones) const
+{
+    VoiceShape shape;
+    const auto* idParam  = voice == 0 ? param::bodyA : param::bodyB;
+    const auto* srcParam = voice == 0 ? param::sourceA : param::sourceB;
+    const auto& bodies = database.bodies();
+
+    const auto index = bodies.empty() ? -1
+                     : juce::jlimit (0, static_cast<int> (bodies.size()) - 1, static_cast<int> (state.getRawParameterValue (idParam)->load()));
+    const bool wantsSpectrum = state.getRawParameterValue (srcParam)->load() >= 0.5f;
+
+    if (wantsSpectrum && index >= 0 && systemInputs[static_cast<size_t> (index)].count > 0)
+    {
+        auto in = systemInputs[static_cast<size_t> (index)];
+        in.mode    = static_cast<pitch::PitchMode> (static_cast<int> (state.getRawParameterValue (param::pitchMode)->load()));
+        in.weights = state.getRawParameterValue (param::moonWeights)->load() >= 0.5f ? spectrum::Weights::BySize : spectrum::Weights::Equal;
+        in.a4Hz    = state.getRawParameterValue (param::masterTune)->load();
+
+        const auto octave = 12.0 * state.getRawParameterValue (param::octaveOffset)->load();
+        const bool bHolds = state.getRawParameterValue (param::keysPlay)->load() >= 0.5f;
+        in.transposeSemitones = (voice == 1 && bHolds) ? octave : transposeSemitones + octave;
+
+        const auto sr = preparedSampleRate.load() > 0.0 ? preparedSampleRate.load() : 48000.0;
+        in.maxHz = juce::jmin (20000.0, 0.45 * sr);
+
+        shape.detail = spectrum::compute (in);
+        shape.isSpectrum = true;
+        shape.count = shape.detail.count;
+        if (shape.count > 0)
+        {
+            shape.fundamentalHz = shape.detail.partials[0].hz;
+            for (int i = 0; i < shape.count; ++i)
+            {
+                shape.ratios[static_cast<size_t> (i)] = shape.detail.partials[static_cast<size_t> (i)].hz / shape.fundamentalHz;
+                shape.amps[static_cast<size_t> (i)]   = shape.detail.partials[static_cast<size_t> (i)].amp;
+            }
+        }
+        return shape;
+    }
+
+    const auto tones = computeTones (transposeSemitones);
+    shape.fundamentalHz = voice == 0 ? tones.hzA : tones.hzB;
+    shape.count = 1;
+    shape.ratios[0] = 1.0;
+    shape.amps[0] = 1.0;
+    return shape;
+}
+
 juce::String EclipticAudioProcessor::describeMapping() const
 {
     const auto* a = bodyFor (param::bodyA);
@@ -321,8 +399,44 @@ juce::String EclipticAudioProcessor::describeMapping() const
              + "  |  final " + juce::String (finalHz, 2) + " Hz (" + finalSteps (isB, body) + ")";
     };
 
-    lines.add (voiceLine ("A", *a, periodA, tones.octavesA, tones.shiftedA, tones.hzA, false));
-    lines.add (voiceLine ("B", *b, periodB, tones.octavesB, tones.shiftedB, tones.hzB, true));
+    // A moon-system voice: list each partial with its moon, period, ratio and what changed it.
+    auto spectrumLines = [&] (const juce::String& tag, int voice, const Body& body)
+    {
+        const auto shape = computeVoiceShape (voice, 0.0);
+        const auto& moons = systemMoons[static_cast<size_t> (std::distance (database.bodies().data(), &body))];
+        const auto weights = state.getRawParameterValue (param::moonWeights)->load() >= 0.5f ? "by size (radius)" : "equal (design)";
+
+        lines.add (tag + ": " + body.name + " MOON SYSTEM, " + juce::String (shape.count) + " partials, one shared shift 2^"
+                   + juce::String (shape.detail.octaves) + ", loudness " + weights
+                   + (shape.detail.dropped > 0 ? ", " + juce::String (shape.detail.dropped) + " above hearing dropped" : juce::String()));
+
+        juce::StringArray parts;
+        for (int i = 0; i < shape.count; ++i)
+        {
+            const auto& p = shape.detail.partials[static_cast<size_t> (i)];
+            const auto* m = moons[static_cast<size_t> (p.sourceIndex)];
+            const auto centsFromBase = 1200.0 * std::log2 (p.hz / shape.fundamentalHz);
+            parts.add (m->name + " " + formatPeriod (m->orbitPeriodS) + " -> " + juce::String (p.hz, 1) + " Hz ("
+                       + juce::String (juce::roundToInt (centsFromBase)) + "c" + (p.locked ? ", locked" : "") + ")");
+        }
+        lines.add ("   " + parts.joinIntoString ("  |  "));
+    };
+
+    const bool aSpectrum = computeVoiceShape (0, 0.0).isSpectrum;
+    const bool bSpectrum = computeVoiceShape (1, 0.0).isSpectrum;
+
+    if (aSpectrum) spectrumLines ("A", 0, *a);
+    else           lines.add (voiceLine ("A", *a, periodA, tones.octavesA, tones.shiftedA, tones.hzA, false));
+    if (bSpectrum) spectrumLines ("B", 1, *b);
+    else           lines.add (voiceLine ("B", *b, periodB, tones.octavesB, tones.shiftedB, tones.hzB, true));
+
+    for (int v = 0; v < 2; ++v)
+    {
+        const auto* src = v == 0 ? param::sourceA : param::sourceB;
+        const auto& body = v == 0 ? *a : *b;
+        if (state.getRawParameterValue (src)->load() >= 0.5f && ! (v == 0 ? aSpectrum : bSpectrum))
+            lines.add (juce::String (v == 0 ? "A" : "B") + ": " + body.name + " has no moons in the database, so this voice plays its single tone.");
+    }
     lines.add (state.getRawParameterValue (param::keysPlay)->load() >= 0.5f
                    ? "Final pitch is at C4. Keys move A; B holds its data pitch as a drone."
                    : "Final pitch is at C4. Keys move both voices together (parallel interval).");
@@ -433,6 +547,11 @@ void EclipticAudioProcessor::setCurrentProgram (int index)
     setParam (param::atmosphereOn, p.airOf != nullptr ? 1.0f : 0.0f);
     setParam (param::distance, p.distanceM);
     setParam (param::keysPlay, p.bHolds ? 1.0f : 0.0f);
+    setParam (param::sourceA, static_cast<float> (p.sourceA));
+    setParam (param::sourceB, static_cast<float> (p.sourceB));
+    setParam (param::moonWeights, static_cast<float> (p.moonWeights));
+    setParam (param::levelA, p.levelA);
+    setParam (param::levelB, p.levelB);
 
     if (p.airOf != nullptr)
     {
@@ -449,9 +568,12 @@ void EclipticAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     freqA.reset (sampleRate, 0.03);
     freqB.reset (sampleRate, 0.03);
 
-    const auto tones = computeTones (transposeSemis.load());
-    freqA.setCurrentAndTargetValue (juce::jlimit (1.0, 20000.0, tones.hzA));
-    freqB.setCurrentAndTargetValue (juce::jlimit (1.0, 20000.0, tones.hzB));
+    const auto shapeA = computeVoiceShape (0, transposeSemis.load());
+    const auto shapeB = computeVoiceShape (1, transposeSemis.load());
+    freqA.setCurrentAndTargetValue (juce::jlimit (1.0, 20000.0, shapeA.count > 0 ? shapeA.fundamentalHz : 220.0));
+    freqB.setCurrentAndTargetValue (juce::jlimit (1.0, 20000.0, shapeB.count > 0 ? shapeB.fundamentalHz : 220.0));
+    for (auto& v : partialPhases)
+        v.fill (0.0);
 
     phaseA = phaseB = 0.0;
     heldNotes.clear();
@@ -518,9 +640,10 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     gate.setTargetValue (heldNotes.empty() ? 0.0f : 1.0f);
 
-    const auto tones = computeTones (transposeSemis.load());
-    freqA.setTargetValue (juce::jlimit (1.0, 20000.0, tones.hzA));
-    freqB.setTargetValue (juce::jlimit (1.0, 20000.0, tones.hzB));
+    const auto shapeA = computeVoiceShape (0, transposeSemis.load());
+    const auto shapeB = computeVoiceShape (1, transposeSemis.load());
+    if (shapeA.count > 0) freqA.setTargetValue (juce::jlimit (1.0, 20000.0, shapeA.fundamentalHz));
+    if (shapeB.count > 0) freqB.setTargetValue (juce::jlimit (1.0, 20000.0, shapeB.fundamentalHz));
 
     const auto levelA = state.getRawParameterValue (param::levelA)->load();
     const auto levelB = state.getRawParameterValue (param::levelB)->load();
@@ -531,6 +654,25 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     auto osc = [] (double phase, double dt, bool saw)
     {
         return saw ? osc::blepSaw (phase, dt) : osc::sine (phase);
+    };
+
+    // One sample of a voice: a single tone, or the sum of a moon system's sine partials
+    // (amplitudes sum to 1, each partial with its own phase).
+    auto voiceSample = [this, &osc] (int voice, const VoiceShape& shape, double phase, double dt, bool saw)
+    {
+        if (! shape.isSpectrum)
+            return osc (phase, dt, saw);
+
+        auto& phases = partialPhases[static_cast<size_t> (voice)];
+        double sum = 0.0;
+        for (int p = 0; p < shape.count; ++p)
+        {
+            auto& ph = phases[static_cast<size_t> (p)];
+            sum += shape.amps[static_cast<size_t> (p)] * osc::sine (ph);
+            ph += dt * shape.ratios[static_cast<size_t> (p)];
+            ph -= std::floor (ph);
+        }
+        return sum;
     };
 
     // Constant-power pan: spread 0 puts both voices in the centre, 1 puts A hard left and B hard right.
@@ -565,8 +707,8 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             const auto fa = freqA.getNextValue(), fb = freqB.getNextValue();
             const auto dtA = fa / currentSampleRate, dtB = fb / currentSampleRate;
 
-            va[i] = static_cast<float> (osc (phaseA, dtA, sawA) * levelA * 0.5 * g);
-            vb[i] = static_cast<float> (osc (phaseB, dtB, sawB) * levelB * 0.5 * g);
+            va[i] = static_cast<float> (voiceSample (0, shapeA, phaseA, dtA, sawA) * levelA * 0.5 * g);
+            vb[i] = static_cast<float> (voiceSample (1, shapeB, phaseB, dtB, sawB) * levelB * 0.5 * g);
 
             phaseA += dtA;
             phaseB += dtB;
@@ -592,8 +734,12 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
                 if (physical)
                     return physicalGain;
                 const auto k = atmosphere::kForSigmaSamples (sigmaSamples, sr);
-                return static_cast<float> (channel == 0 ? atmosphere::matchedMakeup (k, fLowA, sawA, sr)
-                                                        : atmosphere::matchedMakeup (k, fLowB, sawB, sr));
+                const auto& shape = channel == 0 ? shapeA : shapeB;
+                const auto fLow   = channel == 0 ? fLowA : fLowB;
+                const bool saw    = channel == 0 ? sawA : sawB;
+                return static_cast<float> (shape.isSpectrum
+                    ? atmosphere::matchedMakeupPartials (k, fLow, shape.ratios.data(), shape.amps.data(), shape.count)
+                    : atmosphere::matchedMakeup (k, fLow, saw, sr));
             });
         }
 

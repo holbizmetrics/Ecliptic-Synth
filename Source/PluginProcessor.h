@@ -3,6 +3,7 @@
 #include "BodyDatabase.h"
 #include "FirFilter.h"
 #include "Oscillator.h"
+#include "SystemSpectrum.h"
 #include "PitchMath.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -53,6 +54,21 @@ public:
     // In "A only, B holds" mode, B ignores the transpose and stays on its data pitch.
     ecliptic::pitch::PairTones computeTones (double transposeSemitones) const;
 
+    // What one voice plays this block: a single tone, or a moon system's partials
+    // (fundamental = the slowest moon; ratios relative to it).
+    struct VoiceShape
+    {
+        bool isSpectrum { false };
+        double fundamentalHz { 0.0 };
+        int count { 0 };
+        std::array<double, ecliptic::spectrum::kMaxPartials> ratios {};
+        std::array<double, ecliptic::spectrum::kMaxPartials> amps {};
+        ecliptic::spectrum::Output detail {};
+    };
+
+    // voice 0 = A, 1 = B. transposeSemitones is the key transpose (before hold mode).
+    VoiceShape computeVoiceShape (int voice, double transposeSemitones) const;
+
     // Human-readable account of how the current tones are derived: which periods,
     // which octave scaling, what is measured and what is a design choice.
     juce::String describeMapping() const;
@@ -83,6 +99,11 @@ private:
         const char* airOf;  // nullptr = atmosphere off
         float distanceM;
         bool bHolds = false; // keys move A only; B drones on its data pitch
+        int sourceA = 0;     // 0 single tone, 1 moon system
+        int sourceB = 0;
+        int moonWeights = 0; // 0 equal, 1 by size
+        float levelA = 0.5f;
+        float levelB = 0.5f;
     };
 
     static ecliptic::BodyDatabase loadEmbeddedDatabase();
@@ -100,10 +121,13 @@ private:
     ecliptic::BodyDatabase database;
     juce::AudioProcessorValueTreeState state;
     std::vector<const ecliptic::Body*> airBodies;   // bodies with air data, in "Air of" order (no allocation on the audio thread)
+    std::vector<ecliptic::spectrum::Input> systemInputs;          // per body index: its moons, ready for spectrum::compute
+    std::vector<std::vector<const ecliptic::Body*>> systemMoons;  // per body index: the moons, for the readout
     int currentProgram { 0 };
 
     double currentSampleRate { 44100.0 };
     double phaseA { 0.0 }, phaseB { 0.0 };
+    std::array<std::array<double, ecliptic::spectrum::kMaxPartials>, 2> partialPhases {};
     std::vector<int> heldNotes;
     std::atomic<double> transposeSemis { 0.0 };
     juce::SmoothedValue<float> gate;

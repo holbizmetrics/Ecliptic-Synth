@@ -22,6 +22,7 @@ namespace
 
     // Program indices (see EclipticAudioProcessor::presets()).
     constexpr int kTest1Drone = 0, kTest2Playable = 1, kTest2bHold = 2, kTest3PlutoAir = 3, kLock = 4, kPlayablePN = 5, kMarsAir = 6;
+    constexpr int kMoonsPluto = 7, kMoonsPlutoLock = 8, kMoonsPlutoOverNeptune = 9, kMoonsJupiter = 10, kMoonsUranus = 11, kMoonsSaturn = 12;
 
     void check (bool ok, const juce::String& what)
     {
@@ -242,6 +243,48 @@ int main (int argc, char* argv[])
         check (aSide > 6.0 && bSide > 6.0, "spread 0.6: A sits " + juce::String (aSide, 1) + " dB left, B " + juce::String (bSide, 1) + " dB right");
     }
 
+    std::cout << "\n-- Moon systems --\n";
+
+    usePreset (p, kMoonsPluto);
+    {
+        const auto shape = p.computeVoiceShape (0, 0.0);
+        check (shape.isSpectrum && shape.count == 5, "Pluto system: 5 partials (Hydra, Kerberos, Nix, Styx, Charon)");
+        check (std::abs (shape.ratios[4] / (38.20 / 6.387222) - 1.0) < 1e-6, "Pluto system: Charon / Hydra = " + juce::String (shape.ratios[4], 3) + " (measured periods)");
+
+        auto audio = hold (p, 60, 1.5);
+        const auto skip = static_cast<int> (0.4 * kSampleRate);
+        const auto* x = audio.getReadPointer (0, skip);
+        const auto n = static_cast<int> (1.0 * kSampleRate);
+        bool allPresent = true;
+        for (int i = 0; i < shape.count; ++i)
+        {
+            const auto f = shape.fundamentalHz * shape.ratios[static_cast<size_t> (i)];
+            allPresent = allPresent && toneEnergy (x, n, f) > 30.0 * toneEnergy (x, n, f * 1.06);
+        }
+        check (allPresent, "Pluto system: every partial sounds at its predicted frequency");
+        std::cout << "\n" << p.describeMapping() << "\n\n";
+    }
+
+    usePreset (p, kMoonsPlutoLock);
+    {
+        const auto shape = p.computeVoiceShape (0, 0.0);
+        check (std::abs (shape.ratios[3] - 2.0) < 1e-9 && std::abs (shape.ratios[1] - 1.2) < 1e-9 && std::abs (shape.ratios[2] - 1.5) < 1e-9,
+               "Pluto system, resonance lock: Kerberos 6:5, Nix 3:2, Styx 2:1 above Hydra");
+        const auto up = p.computeVoiceShape (0, 7.0);
+        check (std::abs (up.fundamentalHz / shape.fundamentalHz - std::exp2 (7.0 / 12.0)) < 1e-9, "Moon system follows key transpose");
+    }
+
+    usePreset (p, kMoonsPluto);
+    {
+        const auto dryRms = steadyRmsDb (p);
+        setPlain (p, ecliptic::param::atmosphereOn, 1.0f);
+        setPlain (p, ecliptic::param::airOf, 3.0f);   // Pluto (Earth, Mars, Titan, Pluto)
+        p.rebuildAirFilterNow();
+        const auto wetRms = steadyRmsDb (p);
+        check (std::abs (wetRms - dryRms) < 1.0, "Pluto system in Pluto air, matched level: " + juce::String (wetRms - dryRms, 2) + " dB");
+        setPlain (p, ecliptic::param::atmosphereOn, 0.0f);
+    }
+
     std::cout << "\n-- Atmosphere --\n";
 
     usePreset (p, kTest2Playable);
@@ -318,6 +361,24 @@ int main (int argc, char* argv[])
         usePreset (p, kMarsAir);
         auto marsPhrase = render (p, phrase);
         writeWav (dir.getChildFile ("test3b-haumea-eris-mars-air-AB.wav"), concat ({ &dryPhrase, &marsPhrase }, 0.6));
+
+        usePreset (p, kMoonsPluto);
+        auto plutoMeasured = holdStereo (p, 60, 4.0);
+        usePreset (p, kMoonsPlutoLock);
+        auto plutoLocked = holdStereo (p, 60, 4.0);
+        writeWav (dir.getChildFile ("moons1-pluto-measured-then-lock.wav"), concat ({ &plutoMeasured, &plutoLocked }, 0.4));
+
+        usePreset (p, kMoonsPlutoOverNeptune);
+        auto chordPhrase = render (p, phrase);
+        writeWav (dir.getChildFile ("moons2-pluto-chord-over-neptune-drone.wav"), chordPhrase);
+
+        usePreset (p, kMoonsJupiter);
+        auto jupiter = holdStereo (p, 60, 3.0);
+        usePreset (p, kMoonsUranus);
+        auto uranus = holdStereo (p, 60, 3.0);
+        usePreset (p, kMoonsSaturn);
+        auto saturn = holdStereo (p, 60, 3.0);
+        writeWav (dir.getChildFile ("moons3-jupiter-uranus-saturn.wav"), concat ({ &jupiter, &uranus, &saturn }, 0.4));
     }
 
     p.releaseResources();

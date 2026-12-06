@@ -33,7 +33,10 @@ EclipticAudioProcessorEditor::EclipticAudioProcessorEditor (EclipticAudioProcess
     addAndMakeVisible (readout);
 
     addChoice (param::bodyA);
+    addChoice (param::sourceA);
     addChoice (param::bodyB);
+    addChoice (param::sourceB);
+    addChoice (param::moonWeights);
     addChoice (param::periodSource);
     addChoice (param::pitchMode);
     addToggle (param::keyTranspose);

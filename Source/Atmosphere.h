@@ -125,6 +125,29 @@ namespace ecliptic::atmosphere
         return g < 1.0 ? 1.0 : (g > maxGain ? maxGain : g);
     }
 
+    // As matchedMakeup(), for a voice made of partials at fundamental * ratios[i] with
+    // amplitudes amps[i] (a moon-system spectrum). Monotonic in the fundamental.
+    inline double matchedMakeupPartials (double k, double fundamentalHz, const double* ratios, const double* amps,
+                                         int count, double maxGain = 15.85) noexcept
+    {
+        if (k <= 0.0 || fundamentalHz <= 0.0 || count <= 0)
+            return 1.0;
+
+        double dry = 0.0, wet = 0.0;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto f  = fundamentalHz * ratios[i];
+            const auto a2 = amps[i] * amps[i];
+            dry += a2;
+            wet += a2 * std::exp (-2.0 * k * f * f);
+        }
+
+        if (wet <= 0.0)
+            return maxGain;
+        const auto g = std::sqrt (dry / wet);
+        return g < 1.0 ? 1.0 : (g > maxGain ? maxGain : g);
+    }
+
     // Width (sigma, in samples) of the filter gaussianImpulse() builds: 0 for the identity.
     inline double gaussianSigmaSamples (double k, double sampleRate, double maxSigmaSamples = 128.0) noexcept
     {

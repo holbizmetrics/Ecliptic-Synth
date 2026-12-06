@@ -151,7 +151,8 @@ int main (int argc, char* argv[])
     const char* ids[] = { ecliptic::param::atmosphereOn, ecliptic::param::airOf, ecliptic::param::distance,
                           ecliptic::param::keysPlay, ecliptic::param::levelMode, ecliptic::param::pitchMode,
                           ecliptic::param::bodyA, ecliptic::param::bodyB, ecliptic::param::periodSource,
-                          ecliptic::param::stereoSpread, ecliptic::param::octaveOffset, ecliptic::param::inclination };
+                          ecliptic::param::stereoSpread, ecliptic::param::octaveOffset, ecliptic::param::inclination,
+                          ecliptic::param::sourceA, ecliptic::param::sourceB, ecliptic::param::moonWeights };
     int uiOps = 0;
     const auto until = juce::Time::getMillisecondCounterHiRes() + seconds * 1000.0;
 
@@ -165,7 +166,7 @@ int main (int argc, char* argv[])
             case 0: p.setCurrentProgram (static_cast<int> (rng() % static_cast<unsigned> (p.getNumPrograms()))); break;
             case 1:
             {
-                auto* param = p.getState().getParameter (ids[rng() % 12]);
+                auto* param = p.getState().getParameter (ids[rng() % (sizeof (ids) / sizeof (ids[0]))]);
                 param->setValueNotifyingHost (static_cast<float> (rng() % 1001) / 1000.0f);
                 break;
             }

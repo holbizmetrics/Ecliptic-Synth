@@ -55,6 +55,9 @@ namespace ecliptic
             b.molarMassKgMol     = optionalNumber (item.getProperty ("molar_mass_kg_mol", {}));
             b.heatCapacityRatio  = optionalNumber (item.getProperty ("heat_capacity_ratio", {}));
             b.absorptionMuEffPaS = optionalNumber (item.getProperty ("absorption_mu_eff_pa_s", {}));
+            b.kind               = item.getProperty ("kind", {}).toString();
+            b.eccentricity       = optionalNumber (item.getProperty ("eccentricity", {}));
+            b.radiusKm           = optionalNumber (item.getProperty ("radius_km", {}));
             b.approximate        = static_cast<bool> (item.getProperty ("approximate", true));
 
             if (b.id.isEmpty() || b.name.isEmpty() || b.rotationPeriodS <= 0.0 || b.orbitPeriodS <= 0.0)
@@ -87,9 +90,52 @@ namespace ecliptic
             }
         }
 
+        std::vector<ResonanceChain> parsedChains;
+
+        if (const auto* chainArray = root.getProperty ("resonance_chains", {}).getArray())
+        {
+            for (const auto& item : *chainArray)
+            {
+                const auto* members = item.getProperty ("bodies", {}).getArray();
+                const auto* mult    = item.getProperty ("period_multiples", {}).getArray();
+                if (members == nullptr || mult == nullptr || members->size() != mult->size())
+                    continue;
+
+                ResonanceChain c;
+                c.system = item.getProperty ("system", {}).toString();
+                for (int i = 0; i < members->size(); ++i)
+                {
+                    c.bodies.add (members->getReference (i).toString());
+                    c.periodMultiples.push_back (static_cast<int> (mult->getReference (i)));
+                }
+                parsedChains.push_back (std::move (c));
+            }
+        }
+
         bodyList      = std::move (parsedBodies);
         resonanceList = std::move (parsedResonances);
+        chainList     = std::move (parsedChains);
         return true;
+    }
+
+    std::vector<const Body*> BodyDatabase::moonsOf (const juce::String& parentId) const
+    {
+        std::vector<const Body*> result;
+        for (const auto& b : bodyList)
+            if (b.kind == "moon" && b.parentId == parentId)
+                result.push_back (&b);
+        return result;
+    }
+
+    int BodyDatabase::chainMultiple (const juce::String& bodyId) const noexcept
+    {
+        for (const auto& c : chainList)
+        {
+            const auto i = c.bodies.indexOf (bodyId);
+            if (i >= 0)
+                return c.periodMultiples[static_cast<size_t> (i)];
+        }
+        return 0;
     }
 
     const Body* BodyDatabase::findById (const juce::String& id) const noexcept

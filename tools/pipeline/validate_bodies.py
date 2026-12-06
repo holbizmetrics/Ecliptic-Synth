@@ -14,6 +14,7 @@ from pathlib import Path
 
 WINDOW_LOW_HZ = 200.0
 MEDIA = {"air", "thin_air", "ground", "gas_giant", "vacuum"}
+KINDS = {"planet", "dwarf_planet", "moon"}
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 
@@ -51,6 +52,13 @@ def validate(doc: dict) -> list[str]:
                 errors.append(f"{bid}: {key} must be a positive number")
         if b.get("medium") not in MEDIA:
             errors.append(f"{bid}: medium must be one of {sorted(MEDIA)}")
+        if b.get("kind") not in KINDS:
+            errors.append(f"{bid}: kind must be one of {sorted(KINDS)}")
+        ecc = b.get("eccentricity")
+        if ecc is not None and not (0.0 <= ecc < 1.0):
+            errors.append(f"{bid}: eccentricity must be in [0, 1)")
+        if b.get("kind") == "moon" and not (isinstance(b.get("radius_km"), (int, float)) and b["radius_km"] > 0):
+            errors.append(f"{bid}: moons need radius_km > 0")
         if not b.get("approximate", True) and not b.get("sources"):
             errors.append(f"{bid}: verified bodies (approximate=false) need at least one source")
 
@@ -66,7 +74,30 @@ def validate(doc: dict) -> list[str]:
         if not (isinstance(ratio, list) and len(ratio) == 2 and all(isinstance(x, int) and x > 0 for x in ratio)):
             errors.append(f"resonance {r.get('a')}-{r.get('b')}: ratio must be two positive integers")
 
+    for c in doc.get("resonance_chains", []):
+        members, mult = c.get("bodies", []), c.get("period_multiples", [])
+        if len(members) != len(mult) or len(members) < 2:
+            errors.append(f"resonance chain {c.get('system')}: bodies and period_multiples must match, at least 2")
+        for m in members:
+            if m not in ids:
+                errors.append(f"resonance chain {c.get('system')}: unknown body {m}")
+        if not all(isinstance(x, int) and x > 0 for x in mult):
+            errors.append(f"resonance chain {c.get('system')}: period_multiples must be positive integers")
+
     return errors
+
+
+def moon_systems(doc: dict) -> None:
+    by_parent = {}
+    for b in doc["bodies"]:
+        if b.get("kind") == "moon":
+            by_parent.setdefault(b["parent_id"], []).append(b)
+    print("\nMoon systems (frequencies relative to the slowest moon, cents from it):")
+    for parent, moons in by_parent.items():
+        moons.sort(key=lambda m: -m["orbit_period_s"])
+        slow = moons[0]["orbit_period_s"]
+        parts = [f"{m['name']} {slow / m['orbit_period_s']:.3f} ({1200 * math.log2(slow / m['orbit_period_s']):.0f}c)" for m in moons]
+        print(f"  {parent:8s} " + ", ".join(parts))
 
 
 def main() -> int:
@@ -86,7 +117,9 @@ def main() -> int:
         orb_hz, orb_n = audible(b["orbit_period_s"])
         flag = "yes" if b.get("approximate", True) else "no"
         print(f"{b['name']:<10} {spin_hz:>9.1f}  {spin_n:>5} {note_name(spin_hz):>5}   {orb_hz:>9.1f}  {orb_n:>5}  {flag}")
-    print(f"\nOK: {len(doc['bodies'])} bodies, {len(doc.get('resonances', []))} resonances")
+    moon_systems(doc)
+    print(f"\nOK: {len(doc['bodies'])} bodies, {len(doc.get('resonances', []))} resonances, "
+          f"{len(doc.get('resonance_chains', []))} resonance chains")
     return 0
 
 
