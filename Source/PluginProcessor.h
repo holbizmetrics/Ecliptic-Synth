@@ -2,6 +2,7 @@
 
 #include "BodyDatabase.h"
 #include "FirFilter.h"
+#include "Kepler.h"
 #include "Oscillator.h"
 #include "SystemSpectrum.h"
 #include "PitchMath.h"
@@ -104,6 +105,8 @@ private:
         int moonWeights = 0; // 0 equal, 1 by size
         float levelA = 0.5f;
         float levelB = 0.5f;
+        float keplerDepth = 0.0f;
+        float keplerTime = 8.0f;
     };
 
     static ecliptic::BodyDatabase loadEmbeddedDatabase();
@@ -113,6 +116,7 @@ private:
     void timerCallback() override { updateAirFilter(); }
 
     const ecliptic::Body* bodyFor (const char* paramId) const;
+    double keplerFactor (int voice, double phase) const;   // pitch multiplier from orbital speed
     const ecliptic::Body* airBody() const;
     bool atmosphereActive() const;
     std::optional<double> currentLockRatio() const;
@@ -128,6 +132,8 @@ private:
     double currentSampleRate { 44100.0 };
     double phaseA { 0.0 }, phaseB { 0.0 };
     std::array<std::array<double, ecliptic::spectrum::kMaxPartials>, 2> partialPhases {};
+    double keplerPhase { 0.0 };                  // orbit phase, 0 = perihelion (audio thread)
+    std::atomic<double> keplerPhaseShown { 0.0 };  // copy for the readout
     std::vector<int> heldNotes;
     std::atomic<double> transposeSemis { 0.0 };
     juce::SmoothedValue<float> gate;

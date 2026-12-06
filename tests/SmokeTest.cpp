@@ -23,6 +23,38 @@ namespace
     // Program indices (see EclipticAudioProcessor::presets()).
     constexpr int kTest1Drone = 0, kTest2Playable = 1, kTest2bHold = 2, kTest3PlutoAir = 3, kLock = 4, kPlayablePN = 5, kMarsAir = 6;
     constexpr int kMoonsPluto = 7, kMoonsPlutoLock = 8, kMoonsPlutoOverNeptune = 9, kMoonsJupiter = 10, kMoonsUranus = 11, kMoonsSaturn = 12;
+    constexpr int kKeplerEris = 13, kKeplerPlutoNeptune = 14, kKeplerPlutoMoons = 15;
+
+    // Instantaneous frequency of voice A along a render, from zero crossings of the left channel
+    // (voice A dominates it at the default spread). Returns {min, max} over the steady part.
+    std::pair<double, double> pitchRange (const juce::AudioBuffer<float>& stereo, double fromSec, double toSec)
+    {
+        const auto* x = stereo.getReadPointer (0);
+        const auto from = static_cast<int> (fromSec * kSampleRate);
+        const auto to = juce::jmin (stereo.getNumSamples(), static_cast<int> (toSec * kSampleRate));
+        double lo = 1.0e9, hi = 0.0;
+        int lastCross = -1, crossings = 0, windowStart = from;
+        for (int i = from + 1; i < to; ++i)
+        {
+            if (x[i - 1] <= 0.0f && x[i] > 0.0f)
+            {
+                if (lastCross >= 0) ++crossings;
+                lastCross = i;
+            }
+            if (i - windowStart >= static_cast<int> (0.1 * kSampleRate))
+            {
+                if (crossings > 2)
+                {
+                    const auto f = crossings / ((i - windowStart) / kSampleRate);
+                    lo = std::min (lo, f);
+                    hi = std::max (hi, f);
+                }
+                windowStart = i;
+                crossings = 0;
+            }
+        }
+        return { lo, hi };
+    }
 
     void check (bool ok, const juce::String& what)
     {
@@ -285,6 +317,25 @@ int main (int argc, char* argv[])
         setPlain (p, ecliptic::param::atmosphereOn, 0.0f);
     }
 
+    std::cout << "\n-- Kepler --\n";
+
+    usePreset (p, kKeplerEris);
+    {
+        // Eris (e = 0.438) at full depth: pitch swings by the perihelion/aphelion speed ratio,
+        // (1 + e) / (1 - e) = 2.56, about 16 semitones end to end. Sine wave, A only audible.
+        setPlain (p, ecliptic::param::waveformA, 0.0f);
+        auto audio = holdStereo (p, 60, 6.5);          // a little more than one 6 s orbit
+        const auto [lo, hi] = pitchRange (audio, 0.2, 6.4);   // only while the note is held
+        const auto swing = 12.0 * std::log2 (hi / lo);
+        check (swing > 14.5 && swing < 17.0, "Eris Kepler swing " + juce::String (swing, 1) + " semitones (model 16.3 incl. zero-crossing resolution)");
+        std::cout << "\n" << p.describeMapping().fromFirstOccurrenceOf ("KEPLER", true, false).upToFirstOccurrenceOf ("ATMOSPHERE", false, false) << "\n";
+    }
+
+    usePreset (p, kKeplerPlutoNeptune);
+    {
+        check (std::abs (p.computeVoiceShape (1, 0.0).fundamentalHz) > 0.0, "Pluto swoops, Neptune steady: preset loads");
+    }
+
     std::cout << "\n-- Atmosphere --\n";
 
     usePreset (p, kTest2Playable);
@@ -379,6 +430,18 @@ int main (int argc, char* argv[])
         usePreset (p, kMoonsSaturn);
         auto saturn = holdStereo (p, 60, 3.0);
         writeWav (dir.getChildFile ("moons3-jupiter-uranus-saturn.wav"), concat ({ &jupiter, &uranus, &saturn }, 0.4));
+
+        usePreset (p, kKeplerEris);
+        auto eris = holdStereo (p, 60, 12.5);
+        writeWav (dir.getChildFile ("kepler1-eris-two-orbits.wav"), eris);
+
+        usePreset (p, kKeplerPlutoNeptune);
+        auto pn = holdStereo (p, 60, 16.5);
+        writeWav (dir.getChildFile ("kepler2-pluto-swoops-neptune-steady.wav"), pn);
+
+        usePreset (p, kKeplerPlutoMoons);
+        auto pm = render (p, { { 60, 5.0 }, { 55, 5.0 }, { 57, 5.0 }, { 53, 5.0 } });
+        writeWav (dir.getChildFile ("kepler3-pluto-moon-chord-on-its-orbit.wav"), pm);
     }
 
     p.releaseResources();

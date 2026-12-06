@@ -34,6 +34,12 @@
 Body A and B, shared period source (rotation or orbit), pitch mode, key transpose, octave offset (-4 to +4), master tune (A4 for quantizing), waveform and level per voice.
 **Inclination detune** is a design mapping, not physics: up to 50 cents at 90 deg of orbital tilt (Pluto about 17 deg, Eris about 44 deg). It applies in Playable mode only, because it would corrupt a measured or locked ratio.
 
+### Moon-system spectrum
+`Source/SystemSpectrum.h`. A voice can play the chosen body's moons as sine partials. Up to 8 moons share one octave shift, with the slowest moon in the window. Raw ratio, Resonance lock (chains from `resonance_chains` in `bodies.json`) and Playable work as for the pair. Loudness is Equal or By size (radius), normalised to sum to 1. Partials above min(20 kHz, 0.45 fs), divided by the Kepler perihelion factor, are dropped. Spectrum voices get matched atmosphere gain from their whole partial set (`matchedMakeupPartials`).
+
+### Kepler motion
+`Source/Kepler.h`. Orbit phase advances uniformly (mean anomaly). Kepler's equation gives the eccentric anomaly, r/a = 1 - e cos E, and the vis-viva equation gives v / v_a = sqrt(2a/r - 1). The pitch factor is (v / v_a)^depth per voice, from that voice's body's eccentricity. It is interpolated across each chunk and clamped below 0.45 fs. The orbit time is a design time scale; the readout shows the real period and the speed-up.
+
 ### Atmosphere stage — v0
 Air of (bodies with air data: Earth, Mars, Titan, Pluto), listener distance (0.5-200 m), atmosphere level (Matched to dry, or Physical), on/off.
 

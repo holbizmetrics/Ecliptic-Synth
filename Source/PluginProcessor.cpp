@@ -107,6 +107,11 @@ const std::vector<EclipticAudioProcessor::Preset>& EclipticAudioProcessor::prese
         { "Moons: Jupiter, Galilean moons",            "jupiter", "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      false, nullptr, 10.0f, false, 1, 0, 0, 0.7f, 0.0f },
         { "Moons: Uranus",                             "uranus",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      false, nullptr, 10.0f, false, 1, 0, 0, 0.7f, 0.0f },
         { "Moons: Saturn, by size",                    "saturn",  "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      false, nullptr, 10.0f, false, 1, 0, 1, 0.7f, 0.0f },
+
+        // Kepler motion: each voice's pitch follows its body's real orbital speed curve.
+        { "Kepler: Eris swoops (e = 0.44)",            "eris",    "dysnomia", 1, static_cast<int> (pitch::PitchMode::RawRatio),     true,  nullptr, 10.0f, false, 0, 0, 0, 0.7f, 0.0f, 1.0f, 6.0f },
+        { "Kepler: Pluto swoops, Neptune steady",      "pluto",   "neptune", 1, static_cast<int> (pitch::PitchMode::RawRatio),      true,  nullptr, 10.0f, false, 0, 0, 0, 0.5f, 0.5f, 0.6f, 8.0f },
+        { "Kepler: Pluto's moon chord on its orbit",   "pluto",   "neptune", 1, static_cast<int> (pitch::PitchMode::ResonanceLock), false, nullptr, 10.0f, false, 1, 0, 0, 0.7f, 0.0f, 0.4f, 10.0f },
     };
     return list;
 }
@@ -153,6 +158,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout EclipticAudioProcessor::crea
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::stereoSpread, 1 }, "Stereo spread (A left, B right)",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.6f));
 
+    NormalisableRange<float> orbitTimeRange (0.5f, 60.0f, 0.0f);
+    orbitTimeRange.setSkewForCentre (8.0f);
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::keplerDepth, 1 }, "Kepler depth (orbital speed -> pitch)",
+                                                       NormalisableRange<float> (0.0f, 1.0f), 0.0f));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { param::keplerTime, 1 }, "Kepler orbit time (s, design)",
+                                                       orbitTimeRange, 8.0f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { param::keplerTarget, 1 }, "Kepler applies to",
+                                                        StringArray { "Both voices", "A only", "B only" }, 0));
+
     auto airNames = database.namesWithAir();
     if (airNames.isEmpty())
         airNames.add ("None");
@@ -179,6 +193,18 @@ const Body* EclipticAudioProcessor::bodyFor (const char* paramId) const
     const auto index = juce::jlimit (0, static_cast<int> (bodies.size()) - 1,
                                      static_cast<int> (state.getRawParameterValue (paramId)->load()));
     return &bodies[static_cast<size_t> (index)];
+}
+
+double EclipticAudioProcessor::keplerFactor (int voice, double phase) const
+{
+    const auto depth = static_cast<double> (state.getRawParameterValue (param::keplerDepth)->load());
+    const auto target = static_cast<int> (state.getRawParameterValue (param::keplerTarget)->load());
+    if (depth <= 0.0 || (target == 1 && voice != 0) || (target == 2 && voice != 1))
+        return 1.0;
+
+    const auto* body = bodyFor (voice == 0 ? param::bodyA : param::bodyB);
+    const auto e = body != nullptr ? body->eccentricity.value_or (0.0) : 0.0;
+    return kepler::pitchFactor (phase, juce::jlimit (0.0, 0.99, e), depth);
 }
 
 const Body* EclipticAudioProcessor::airBody() const
@@ -319,7 +345,8 @@ EclipticAudioProcessor::VoiceShape EclipticAudioProcessor::computeVoiceShape (in
         in.transposeSemitones = (voice == 1 && bHolds) ? octave : transposeSemitones + octave;
 
         const auto sr = preparedSampleRate.load() > 0.0 ? preparedSampleRate.load() : 48000.0;
-        in.maxHz = juce::jmin (20000.0, 0.45 * sr);
+        // Kepler can raise pitch by up to its perihelion factor: keep the raised partials below the limit too.
+        in.maxHz = juce::jmin (20000.0, 0.45 * sr) / keplerFactor (voice, 0.0);
 
         shape.detail = spectrum::compute (in);
         shape.isSpectrum = true;
@@ -455,6 +482,37 @@ juce::String EclipticAudioProcessor::describeMapping() const
     if (! tones.inAudibleRange)
         lines.add ("WARNING: these two are too far apart to hear at one shared shift. Try Playable mode.");
 
+    // Kepler
+    {
+        const auto depth = static_cast<double> (state.getRawParameterValue (param::keplerDepth)->load());
+        if (depth <= 0.0)
+        {
+            lines.add ("KEPLER: off (depth 0).");
+        }
+        else
+        {
+            const auto orbitSeconds = static_cast<double> (state.getRawParameterValue (param::keplerTime)->load());
+            const auto phase = keplerPhaseShown.load();
+            juce::StringArray parts;
+            for (int v = 0; v < 2; ++v)
+            {
+                const auto* body = v == 0 ? a : b;
+                const auto e = body->eccentricity.value_or (0.0);
+                const auto swing = 12.0 * std::log2 (kepler::perihelionSpeedRatio (juce::jlimit (0.0, 0.99, e))) * depth;
+                if (std::abs (keplerFactor (v, 0.0) - 1.0) > 1.0e-12 || std::abs (keplerFactor (v, 0.5) - 1.0) > 1.0e-12)
+                    parts.add (juce::String (v == 0 ? "A " : "B ") + body->name + " e = " + juce::String (e, 3)
+                               + ": +/-" + juce::String (swing, 1) + " semitones, now " + juce::String (12.0 * std::log2 (keplerFactor (v, phase)), 1));
+                else
+                    parts.add (juce::String (v == 0 ? "A" : "B") + " not modulated" + (body->eccentricity ? "" : " (no eccentricity data)"));
+            }
+            const auto realOrbitS = a->orbitPeriodS;
+            lines.add ("KEPLER: orbital speed bends pitch (real speed curve from the eccentricity; depth is design)  |  " + parts.joinIntoString ("  |  "));
+            lines.add ("   one orbit = " + juce::String (orbitSeconds, 1) + " s (design time scale; " + a->name + "'s real orbit "
+                       + formatPeriod (realOrbitS) + ", sped up about " + juce::String (realOrbitS / orbitSeconds, 2, true) + "x)"
+                       + "  |  orbit phase " + juce::String (juce::roundToInt (phase * 100.0)) + "% (0 = perihelion)");
+        }
+    }
+
     // Atmosphere
     if (state.getRawParameterValue (param::atmosphereOn)->load() < 0.5f)
     {
@@ -552,6 +610,9 @@ void EclipticAudioProcessor::setCurrentProgram (int index)
     setParam (param::moonWeights, static_cast<float> (p.moonWeights));
     setParam (param::levelA, p.levelA);
     setParam (param::levelB, p.levelB);
+    setParam (param::keplerDepth, p.keplerDepth);
+    setParam (param::keplerTime, p.keplerTime);
+    setParam (param::keplerTarget, 0.0f);
 
     if (p.airOf != nullptr)
     {
@@ -701,10 +762,21 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         auto* vb = voices.getWritePointer (1);
         const auto fStartA = freqA.getCurrentValue(), fStartB = freqB.getCurrentValue();
 
+        // Kepler: orbital speed bends each voice's pitch; interpolated linearly across the chunk.
+        const auto orbitSeconds = static_cast<double> (state.getRawParameterValue (param::keplerTime)->load());
+        const auto phaseEnd = keplerPhase + n / (juce::jmax (0.1, orbitSeconds) * currentSampleRate);
+        const auto kA0 = keplerFactor (0, keplerPhase), kA1 = keplerFactor (0, phaseEnd);
+        const auto kB0 = keplerFactor (1, keplerPhase), kB1 = keplerFactor (1, phaseEnd);
+        keplerPhase = phaseEnd - std::floor (phaseEnd);
+        keplerPhaseShown = keplerPhase;
+
         for (int i = 0; i < n; ++i)
         {
             const auto g  = static_cast<double> (gate.getNextValue());
-            const auto fa = freqA.getNextValue(), fb = freqB.getNextValue();
+            const auto t  = (i + 0.5) / n;
+            const auto nyquistGuard = 0.45 * currentSampleRate;
+            const auto fa = juce::jmin (nyquistGuard, freqA.getNextValue() * (kA0 + t * (kA1 - kA0)));
+            const auto fb = juce::jmin (nyquistGuard, freqB.getNextValue() * (kB0 + t * (kB1 - kB0)));
             const auto dtA = fa / currentSampleRate, dtB = fb / currentSampleRate;
 
             va[i] = static_cast<float> (voiceSample (0, shapeA, phaseA, dtA, sawA) * levelA * 0.5 * g);
@@ -725,8 +797,8 @@ void EclipticAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             // response at that voice's partials (no measuring, so no lag and no overshoot).
             // Pitch moves between the block's start and target frequency; makeup grows with
             // pitch, so the lower of the two is used: never louder than the dry voice.
-            const auto fLowA = juce::jmin (fStartA, freqA.getCurrentValue(), freqA.getTargetValue());
-            const auto fLowB = juce::jmin (fStartB, freqB.getCurrentValue(), freqB.getTargetValue());
+            const auto fLowA = juce::jmin (fStartA, freqA.getCurrentValue(), freqA.getTargetValue()) * juce::jmin (kA0, kA1);
+            const auto fLowB = juce::jmin (fStartB, freqB.getCurrentValue(), freqB.getTargetValue()) * juce::jmin (kB0, kB1);
             const auto sr = currentSampleRate;
 
             airFilter.process (va, vb, n, [&] (double sigmaSamples, int channel)

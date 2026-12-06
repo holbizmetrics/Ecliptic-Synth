@@ -21,6 +21,10 @@ namespace ecliptic::param
     inline constexpr const char* keysPlay     = "keysPlay";      // Both voices (parallel), A only (B holds)
     inline constexpr const char* stereoSpread = "stereoSpread";  // 0 = both centred, 1 = A hard left, B hard right
 
+    inline constexpr const char* keplerDepth  = "keplerDepth";   // 0 = off, 1 = pitch follows the full speed ratio
+    inline constexpr const char* keplerTime   = "keplerTime";    // seconds per orbit (design time scaling)
+    inline constexpr const char* keplerTarget = "keplerTarget";  // Both voices, A only, B only
+
     inline constexpr const char* atmosphereOn = "atmosphereOn";  // atmosphere stage on/off
     inline constexpr const char* airOf        = "airOf";         // whose air (bodies with air data)
     inline constexpr const char* distance     = "distance";      // listener distance in metres

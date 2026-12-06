@@ -46,6 +46,37 @@ Pluto orbits twice for every three Neptune orbits, a 2:3 resonance. The measured
 
 Switch from raw ratio to lock and you hear the fifth snap into tune. With saw waves, the raw fifth beats at about 2.5 Hz and the beating stops when it locks.
 
+## Moon systems
+
+**Voice A/B plays → Moon system** turns the chosen body's moons into the partials of one voice. Each moon's orbital frequency becomes a sine. All share one octave shift, so the slowest moon lands in 200-400 Hz and the measured ratios survive. The pitch modes apply as usual: Raw ratio keeps the measured ratios, Resonance lock snaps moons in a known chain to its ideal ratios, and Playable quantizes each partial. **Moon loudness** is Equal (a design choice, so every ratio is heard) or By size (by measured radius).
+
+Pluto's moons make the best demo. Their periods are close to **1:3:4:5:6** (Showalter & Hamilton 2015), so their frequencies form an undertone series:
+
+| Moon | Period | Measured, above Hydra | Resonance lock |
+| --- | --- | --- | --- |
+| Hydra | 38.20 d | 0 cents | base |
+| Kerberos | 32.17 d | 297 cents | 6:5, a minor third (316) |
+| Nix | 24.85 d | 744 cents | 3:2, a fifth (702) |
+| Styx | 20.16 d | 1106 cents, nearer a major seventh | 2:1, an octave (1200) |
+| Charon | 6.39 d | 3096 cents | 6:1 (3102) |
+
+Measured, Pluto sounds like a minor chord with a major seventh. Locked, it becomes a pure minor chord with an octave and a twelfth. Other systems have their own colour: Jupiter's Galilean moons step wide, Uranus has a near-fifth (Titania above Oberon), and Neptune spans about 10 octaves (Proteus falls above hearing and is dropped, and the readout says so).
+
+Data: periods, radii and eccentricities from JPL SSD's satellite tables. Haumea's moons from Ragozzine & Brown (2009), Dysnomia from Holler et al. (2021). Each body in `data/bodies.json` lists its sources.
+
+## Kepler motion
+
+**Kepler depth** lets each voice's pitch follow its body's orbital speed. A body on an eccentric orbit moves fastest at perihelion and lingers far out, so the pitch spends most of the orbit low and then swoops up briefly. The shape of that curve is real orbital mechanics: Kepler's equation plus the vis-viva equation for the body's eccentricity. **Kepler orbit time** (seconds per orbit) and the depth are design choices.
+
+| Body | Eccentricity | Swing at full depth |
+| --- | --- | --- |
+| Eris | 0.438 | +/-8.1 semitones (16.3 end to end) |
+| Pluto | 0.244 | +/-4.4 semitones |
+| Earth | 0.017 | +/-0.3 semitones |
+| Neptune | 0.010 | +/-0.2 semitones |
+
+The preset *Kepler: Pluto swoops, Neptune steady* puts both side by side.
+
 ## Atmosphere (v0)
 
 The atmosphere stage plays the sound as heard at a chosen distance in a chosen world's air (Earth, Mars, Titan or Pluto). It models **classical sound absorption**, which comes from viscosity and heat conduction:
@@ -81,6 +112,11 @@ Over a distance d, the loss in dB grows with f^2 and with d, and it is far large
 | Atmosphere filter shape and -3 dB point | Measured inputs (pressure, temperature, gas), textbook formula; relaxation missing |
 | Atmosphere level, Matched mode | Design choice for fair A/B listening |
 | Atmosphere level, Physical mode | Impedance only, relative to Earth |
+| Moon partial frequencies (Raw ratio) | Measured orbital periods, one shared octave shift |
+| Moon partials under Resonance lock | Idealized from a published resonance chain |
+| Moon loudness: Equal / By size | Design choice / design mapping on measured radii |
+| Kepler speed curve | Real: Kepler's equation and vis-viva for the measured eccentricity |
+| Kepler orbit time and depth | Design choices |
 
 ## Status
 
@@ -89,6 +125,7 @@ Over a distance d, the loss in dB grows with f^2 and with d, and it is far large
 | 1 | Skeleton, parameters, body database, voice A ✅ |
 | 2 | **v1:** voices A and B, three pitch modes, key transpose, mapping readout, presets ✅ |
 | 3 | Atmosphere stage: v0 classical absorption with matched or physical level ✅; next: molecular relaxation, Mars dispersion, ground contact |
+| 3b | Moon-system spectrum and Kepler motion ✅ |
 | 4 | Orbit-view UI built around the mapping readout |
 | 5 | Light-curve modulators and mod matrix |
 | 6 | Data wavetables and granular engine (plasma-wave recordings), only if v1 earns them |

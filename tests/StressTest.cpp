@@ -152,7 +152,8 @@ int main (int argc, char* argv[])
                           ecliptic::param::keysPlay, ecliptic::param::levelMode, ecliptic::param::pitchMode,
                           ecliptic::param::bodyA, ecliptic::param::bodyB, ecliptic::param::periodSource,
                           ecliptic::param::stereoSpread, ecliptic::param::octaveOffset, ecliptic::param::inclination,
-                          ecliptic::param::sourceA, ecliptic::param::sourceB, ecliptic::param::moonWeights };
+                          ecliptic::param::sourceA, ecliptic::param::sourceB, ecliptic::param::moonWeights,
+                          ecliptic::param::keplerDepth, ecliptic::param::keplerTime, ecliptic::param::keplerTarget };
     int uiOps = 0;
     const auto until = juce::Time::getMillisecondCounterHiRes() + seconds * 1000.0;
 
